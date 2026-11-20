@@ -322,7 +322,8 @@ public partial class Map11Main : Node3D
         if (_draftSmoke && St.Turn == 0 && St.Battles == 0 && !Map11Session.TurnRunning)
             Map11Session.Reset(0);
         StartPlay3D(args);   // 第476期 §3-3（引数が無ければ何もしない）
-        if (args.Contains("--map-addendum-smoke", StringComparer.Ordinal)) Callable.From(AddendumSmoke).CallDeferred();
+        if (args.Contains("--form-hint-smoke", StringComparer.Ordinal)) Callable.From(() => { _ = FormHintSmoke(); }).CallDeferred();   // 第483期: 得・損の光の門（頭なし）
+        else if (args.Contains("--map-addendum-smoke", StringComparer.Ordinal)) Callable.From(AddendumSmoke).CallDeferred();
         else if (args.Contains("--map-layout-smoke", StringComparer.Ordinal)) Callable.From(LayoutSmoke).CallDeferred();
         else if (args.Contains("--map-guide-smoke", StringComparer.Ordinal)) Callable.From(GuideSmoke).CallDeferred();
         else if (_clockSmoke) Callable.From(ClockSmoke).CallDeferred();
@@ -708,6 +709,8 @@ public partial class Map11Main : Node3D
             await ToSignal(GetTree().CreateTimer(2.5), SceneTreeTimer.SignalName.Timeout);   // 浮く金の数字が消えるのを待つ
             GD.Print($"MAP11_CAPTURE_CHAPTER over={Chapter1.Over} " + string.Join(" | ", Chapter1.ResultLines()));
         }
+        // 第483期: 編成の札の場面の検査 ／ 操作の門 ／ 今の編成画面の写し（`Map11Main.FormShots.cs`・自分で終わる）。
+        else if (parts.Length > 1 && parts[1].StartsWith("form-", StringComparison.Ordinal)) { await FormCapture(parts[1], path); await ToSignal(GetTree().CreateTimer(600), SceneTreeTimer.SignalName.Timeout); return; }
         // 3D のジオラマの写しの 3 場面（`m3d-start` ／ `m3d-moved` ／ `m3d-camp`・`Map11Main.Map3DView.cs`）。
         else if (parts.Length > 1 && (parts[1].StartsWith("m3d-", StringComparison.Ordinal) || parts[1] == "story-all")) await Map3DCaptureScene(parts[1]);   // 第481期: `story-all` は会話の場面
         // 第172期: 組み直しの絵（つまんでいる札と控えの駒が出ている状態）。
@@ -3318,6 +3321,7 @@ public partial class Map11Main : Node3D
         RefreshGuide();
         RefreshStaging();
         if (Map3DMode.Active) RefreshMap3D();
+        RefreshForm3D();   // 第483期: 編成の札（3D の新しい編成画面・`Map11Main.Form3D.cs`）
         _firstRefresh = false;
     }
 

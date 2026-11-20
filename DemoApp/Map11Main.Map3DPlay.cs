@@ -416,7 +416,7 @@ public partial class Map11Main
                 if (!_play3dFormed)
                 {
                     await Shot("編成の窓_開いたところ");
-                    Click(OldUi(_defaultButton));
+                    Click(OldUi(Form3DOn ? _formDefault : _defaultButton));
                     await Wait(0.4);
                     await Shot("編成の窓_既定の組み方を押した直後");
                     if (_play3dPlan == "split")
@@ -430,7 +430,7 @@ public partial class Map11Main
                     }
                     _play3dFormed = true;
                 }
-                Click(OldUi(_reformButton));   // 「出撃」
+                Click(OldUi(Form3DOn ? _formGo : _reformButton));   // 「出撃」
                 await Wait(0.6);
                 continue;
             }

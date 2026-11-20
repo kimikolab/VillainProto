@@ -399,10 +399,11 @@ public partial class Map11Main
         FitOldUi();
         _hud3d.PulseGold((float)delta);
         // 今の画面の上の帯・見出し・出来事の 1 行は、今の窓（編成）を開いているあいだだけ出す。作戦の画面では四隅の UI が持つ。
-        if (_headerBand is not null) _headerBand.Visible = _reform;
-        _headline.Visible = _toast.Visible = _reform;
+        if (_headerBand is not null) _headerBand.Visible = _reform && !Form3DOn;
+        _headline.Visible = _toast.Visible = _reform && !Form3DOn;   // 第483期: 編成の札は自分で出来事の 1 行を持つ
         if (_portalInfo is not null) _portalInfo.Visible = false;
         _hud3d.SetShown(!_reform && !StoryShown);   // 第481期: 会話の画面のあいだは四隅の UI も隠す
+        ProcessForm3D((float)delta);   // 第483期: 編成の札（光の脈・金の札の光・盤の上の輪）
         ProcessClash3D((float)delta);   // 第479期の追記: 遭遇の台（下 1／3）と盤の上の輪
         ProcessRadar3D(!_reform);   // 第477期: 画面の外の知らせ・全体図・歩く敵の赤い点線
         ProcessHunter3D((float)delta);   // 第480期: 狩る者の登場・赤い点線・目の印・「生還」・勇者の HP の棒
@@ -1101,6 +1102,15 @@ public partial class Map11Main
         {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             _linesOff = true;   // 第479期: 検査の場面は器具が進めるので、セリフは検査が自分で出す
+            // 第483期 §4: 編成の札が出ているとき（ステージの前）、盤の 50% 以上が隠れていない・札の部品が重ならない・画面に収まる。
+            if (Form3DOn && _reform)
+            {
+                FormCloseCovers();
+                Refresh();
+                await Settle();
+                FormLayoutCheck("編成の札", fails);
+                if (St.Bench.Count > 0) { OnBenchPressed(0); await Settle(); FormLayoutCheck("編成の札（駒を選んだ）", fails); ClearHold(); Refresh(); }
+            }
             SceneStart3D();
             await Settle();
             Check("開始時");

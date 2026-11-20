@@ -75,7 +75,9 @@ public partial class Map11Main
         BuildSiegeOverlay(_uiRoot);
         // 第479期: 3D では遭遇・迎撃・連戦は盤を隠さない横の札（`Map11Main.Lean.cs`）。
         MakeSide(_encounterOverlay); MakeSide(_interceptOverlay); MakeSide(_siegeOverlay);
-        BuildClash(_uiRoot);   // 第479期の追記: 遭遇の台（下 1／3・`Map11Main.Clash.cs`）   // 第457期: 本陣の連戦の合間
+        BuildClash(_uiRoot);
+        BuildForm3D(_uiRoot);   // 第483期: 編成の札（下 1／3・`Map11Main.Form3D.cs`）
+          // 第479期の追記: 遭遇の台（下 1／3・`Map11Main.Clash.cs`）   // 第457期: 本陣の連戦の合間
         BuildResultOverlay(_uiRoot);
         BuildConfirmOverlay(_uiRoot);
         BuildStaging();
@@ -332,7 +334,7 @@ public partial class Map11Main
     private void RefreshScreen()
     {
         if (_formationScreen is null) return;
-        _formationScreen.Visible = _reform;
+        _formationScreen.Visible = _reform && !Form3DOn;   // 第483期: 3D の新しい編成の札のときは、今の編成画面を出さない
         _headline.Text = _reform ? $"編成　｜　{St.Stage.Title}" : "作戦　｜　" + _mapHeadlineText;
         _operationHud.Visible = !_reform && !Map3DMode.Active;   // 3D では四隅の UI（`Map3DHud`）が持つ
         _orderHint.Visible = _guideSquadChosen;
