@@ -6,15 +6,16 @@ using System.Linq;
 using System.Threading.Tasks;
 
 // =====================================================================================
-// 編成の札の検査（第483期・指示書 design/PHASE483_FORMATION_SCREEN_SPEC.md §4）。
+// 編成の札の検査（第483期 → 第484期に矢印の見せ方へ合わせて直した・指示書 design/PHASE484_FORMATION_RELATIONS_SPEC.md §5）。
 //
-//   場面の検査   --map11-capture=<置き場（絶対パス）>/f.png,form-all     （`--map3d --form3d --map-chapter=7`・1-2 ／ 1-3 は `--map-chapter-play=7 --map-chapter-stop=1|2`）
-//                 1-1: 始め（6 枚）・駒を選んだ（光）・置いた後（線とひとこと）・駒の札・既定の組み方・作戦中の拠点
-//                 1-2: 始め（持ち越し・金の札）・呼ぶ・強化・レリック・作戦中の中間拠点       1-3: 手札が 25 枚
+//   関係の門     --form-relation-smoke（頭なし）       特性の 4 分けに抜けが無い・表どうしが合っている・画面の矢印が、本当に置いた後の台の線と食い違わない。
+//                                                      `FORM_RELATION_SMOKE_COMPLETE ok=`（`--form-hint-smoke` も同じ門を回す）
+//   場面の検査   --map11-capture=<置き場（絶対パス）>/f.png,form-all     （`--map3d --map-chapter=7`・1-2 ／ 1-3 は `--map-chapter-play=7 --map-chapter-stop=1|2`）
+//                 1-1: 4 列・隊の一覧・マップの名札と敵の旗・始め・駒を持った・駒を運んだ（矢印）・置いた後・駒に触れた・駒の札（全文・数値・強化後）・既定の組み方・作戦中の拠点
+//                 1-2: 金の札・関係のある手札・「活きる」の印・呼ぶカード・強化・レリック・作戦中の中間拠点       1-3: 手札 25 枚・並び替え・矢印が多い隊
 //                 合否は `FORM_SCENES_COMPLETE ok=` の行。
 //   操作の門     --map11-capture=<…>/o.png,form-ops   同じ操作を 新しい札（本物のクリック）と 今の 2D の編成画面の口 で 1 通しずつ行い、操作ごとの隊と金を比べる。`FORM_OPS_COMPLETE ok=`
-//   光の門       --form-hint-smoke（頭なし）           得・損の光の答えと、本当に置いた後の台の線（会戦の台と同じ読み方）を、全部の置き方で比べる。`FORM_HINT_SMOKE_COMPLETE ok=`
-//   今の画面の写し --map11-capture=<png>,form-old ／ form-old-mid（Phase 0 の写し・`--form-old`）
+//   今の画面の写し --map11-capture=<png>,form-old ／ form-old-mid（`--form-old`）・測りの口 ,form-swap
 // =====================================================================================
 public partial class Map11Main
 {
@@ -57,7 +58,10 @@ public partial class Map11Main
         return _reform;
     }
 
-    /// <summary>札の置き方の検査: 盤の 50% 以上が見えている・下 1／3 に収まる・部品どうしが重ならない・画面からはみ出さない・手札が収まる。</summary>
+    /// <summary>
+    /// 札の置き方の検査: 札は画面の 40%・駒の札を開いても盤の 50% 以上が見えている・部品どうしが重ならない・画面からはみ出さない・手札が収まる・
+    /// 矢印の語が席や顔に重ならない・語は全角 6 字以内・席を赤や緑で塗っていない。
+    /// </summary>
     private void FormLayoutCheck(string scene, List<string> fails)
     {
         Vector2 view = GetViewport().GetVisibleRect().Size;
@@ -66,11 +70,12 @@ public partial class Map11Main
         Rect2 tray = FormRect, card = FormCardRect;
         float covered = (tray.Intersection(screen).Area + (card.Size.X > 0 ? card.Intersection(screen).Area - Overlap(card, tray) : 0)) / (view.X * view.Y);
         bool dim = _formationScreen.Visible || _headerBand is { Visible: true };
-        GD.Print($"FORM_LAYOUT {scene} 画面 {view.X:F0}x{view.Y:F0} 札 {tray.Position.X:F0},{tray.Position.Y:F0} {tray.Size.X:F0}x{tray.Size.Y:F0} 駒の札 {(card.Size.X > 0 ? $"{card.Position.X:F0},{card.Position.Y:F0} {card.Size.X:F0}x{card.Size.Y:F0}" : "—")} "
-            + $"隠れている {covered * 100:F1}% 手札 {_formHand.Count} 枚（顔 {_formHand.FaceSize:F0}px・{(_formHand.Fits ? "収まる" : "はみ出す")}）呼ぶ {_formOffers.Count} 枚（{(_formOffers.Fits ? "収まる" : "はみ出す")}）今の編成画面 {(dim ? "出ている" : "出ていない")}");
+        var labels = _formBoard.Labels;
+        GD.Print($"FORM_LAYOUT {scene} 画面 {view.X:F0}x{view.Y:F0} 札 {tray.Position.X:F0},{tray.Position.Y:F0} {tray.Size.X:F0}x{tray.Size.Y:F0}（高さ {tray.Size.Y / view.Y * 100:F1}%）駒の札 {(card.Size.X > 0 ? $"{card.Position.X:F0},{card.Position.Y:F0} {card.Size.X:F0}x{card.Size.Y:F0}" : "—")} "
+            + $"隠れている {covered * 100:F1}% 手札 {_formHand.Count} 枚（顔 {_formHand.FaceSize:F0}px・{(_formHand.Fits ? "収まる" : "はみ出す")}）呼ぶカード {_formOffers.Count} 枚 矢印 {_formBoard.Arrows.Count} 本（濃い {_formBoard.Arrows.Count(a => a.Bold)}）語 {string.Join("・", labels.Select(l => l.Text))} 今の編成画面 {(dim ? "出ている" : "出ていない")}");
+        if (Math.Abs(tray.Size.Y / view.Y - FormShare) > 0.01f) fails.Add($"{scene}: 札の高さが画面の {tray.Size.Y / view.Y * 100:F1}%（{FormShare * 100:F0}% で固定）");
         if (covered > 0.5f) fails.Add($"{scene}: 盤の {covered * 100:F1}% が隠れている（50% まで）");
         if (dim) fails.Add($"{scene}: 今の編成画面（盤を隠す）が出たまま");
-        if (tray.Position.Y < view.Y * 2f / 3f - 3) fails.Add($"{scene}: 札が画面の下 1／3 を超えている");
         if (!screen.Grow(1).Encloses(tray)) fails.Add($"{scene}: 札が画面からはみ出す");
         if (card.Size.X > 0 && !screen.Grow(1).Encloses(card)) fails.Add($"{scene}: 駒の札が画面からはみ出す（{card}）");
         if (card.Size.X > 0 && Overlap(card, tray) > 4) fails.Add($"{scene}: 駒の札が札に重なる");
@@ -79,10 +84,24 @@ public partial class Map11Main
         {
             if (!tray.Grow(1).Encloses(parts[i].Rect)) fails.Add($"{scene}: {parts[i].Name} が札からはみ出す（{parts[i].Rect}）");
             for (int j = i + 1; j < parts.Count; j++)
-                if (!(parts[i].Name == "呼ぶ" && parts[j].Name == "出撃") && Overlap(parts[i].Rect, parts[j].Rect) > 4) fails.Add($"{scene}: {parts[i].Name} が {parts[j].Name} に重なる");
+                if (Overlap(parts[i].Rect, parts[j].Rect) > 4) fails.Add($"{scene}: {parts[i].Name} が {parts[j].Name} に重なる");
         }
         if (!_formHand.Fits) fails.Add($"{scene}: 手札 {_formHand.Count} 枚が収まらない");
-        if (_formCallBox.Visible && !_formOffers.Fits) fails.Add($"{scene}: 呼べる駒 {_formOffers.Count} 枚が収まらない");
+        if (_formCallBox.Visible && !_formOffers.Fits) fails.Add($"{scene}: 呼ぶカード {_formOffers.Count} 枚が収まらない");
+        // 矢印の語: 席（顔を含む床の四角）に重ならない・語どうしが重ならない・全角 6 字以内（まとめた矢印は語 1 つごと）。
+        for (int i = 0; i < labels.Count; i++)
+        {
+            foreach (int slot in FormationRules.PlayableSlots)
+                if (Overlap(labels[i].Rect, _formBoard.Tile(slot)) > 4) fails.Add($"{scene}: 矢印の語「{labels[i].Text}」が {FormationRules.SeatNames[slot]} の席に重なる");
+            for (int j = i + 1; j < labels.Count; j++)
+                if (Overlap(labels[i].Rect, labels[j].Rect) > 4) fails.Add($"{scene}: 矢印の語「{labels[i].Text}」と「{labels[j].Text}」が重なる");
+        }
+        foreach (Map11Carry.Flow f in _formBoard.Flows)
+            if (f.Word.Length is 0 or > 6) fails.Add($"{scene}: 矢印の語「{f.Word}」が全角 6 字を超える");
+        // 色の検査: 席を塗る色は 1 つ（置ける席の淡い色）だけで、得 ／ 損 の色（緑 ／ 赤）ではない。
+        Color gain = SeatLinks.ColorOf(Map11Relations.LinkSign.Gain), loss = SeatLinks.ColorOf(Map11Relations.LinkSign.Loss);
+        if (FormBoard.SeatFills.Length != 1 || FormBoard.SeatFills.Any(c => c.IsEqualApprox(gain) || c.IsEqualApprox(loss)))
+            fails.Add($"{scene}: 席を赤か緑で塗っている");
     }
 
     private string FormSig()
@@ -163,76 +182,115 @@ public partial class Map11Main
             Send(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = b, GlobalPosition = b });
             await Frames(3);
         }
-        Rect2 HandCard(UnitState u) => _formHand.CardRect(St.Bench.IndexOf(u));
+        Rect2 HandCard(UnitState u) => _formHand.CardRect(FormHandShown(u));
         async Task Hover(Rect2 layerRect) { Vector2 p = At(layerRect); Send(new InputEventMouseMotion { Position = p, GlobalPosition = p }); await Frames(3); }
         async Task Away() { Vector2 p = GetViewport().GetFinalTransform() * new Vector2(GetViewport().GetVisibleRect().Size.X / 2, 80); Send(new InputEventMouseMotion { Position = p, GlobalPosition = p }); await Frames(3); }
-        string HintText() => _formBoard.Hints is not { } h ? "（持っていない）"
-            : string.Join(" ", h.OrderBy(kv => kv.Key).Select(kv => $"{FormationRules.SeatNames[kv.Key]}={(kv.Value.Sign is { } sg ? Map11Relations.LabelOf(sg) + "(" + string.Join("・", kv.Value.Words.Select(w => w.Word)) + ")" : "—")}"));
+        string Arrows() => _formBoard.Arrows.Count == 0 ? "（矢印なし）"
+            : string.Join(" ", _formBoard.Arrows.Select(a => $"{FormationRules.SeatNames[a.From]}→{FormationRules.SeatNames[a.To]}「{a.Text}」{Map11Carry.KindLabel(a.Kind)}{(a.Alive ? "▲" : "")}{(a.Bold ? "" : "（薄）")}"));
+        UnitState Fixture(UnitDef d)
+        {
+            UnitState u = BattleEngine.Materialize(Formation.Build(front1: d), BattleContext.PlayerTeam)[0];
+            St.Bench.Add(u);
+            return u;
+        }
 
         try
         {
             await Frames(20);
-            Req(Form3DOn, "新しい編成の札が入っている（3D ＋ `--form3d` か既定）");
+            Req(Form3DOn, "新しい編成の札が入っている（3D の既定）");
             FormCloseCovers();
             if (!_reform) { _reform = true; ClearHold(); }
             Refresh();
             await Settle();
             Req(FormShown && !_formationScreen.Visible, "ステージの前: 編成の札が出ていて、今の編成画面（盤を隠す）は出ていない");
             string stage = St.Stage.Id;
+            // 4 列: 隊の一覧 ｜ 編成 ｜ 手札 ｜ 仲間を呼ぶ（左から・重ならない）。
+            var cols = new[] { _formSquadList.GetGlobalRect(), _formBoard.GetGlobalRect(), _formHand.GetGlobalRect(), _formGo.GetGlobalRect() };
+            Req(cols[0].End.X <= cols[1].Position.X + 1 && cols[1].End.X <= cols[2].Position.X + 1 && cols[2].End.X <= cols[3].Position.X + 1, "4 列: 隊の一覧 ｜ 編成 ｜ 手札 ｜ 仲間を呼ぶ が左から並ぶ");
+            int open = Enumerable.Range(0, St.Squads.Length).Count(i => !St.IsLocked(i));
+            Req(_formSquadList.Lines.Count == open && _formSquadList.Lines.All(l => l.Faces.Length == 5 && l.Faces.Count(f => f is not null) == (St.Squads[l.Squad].Lost ? 0 : SeatsOf(l.Squad).Count)),
+                $"隊の一覧: 1 隊 1 行（{open} 行）に、5 体の顔が席の順に並ぶ（空席は空の丸）——{string.Join(" ／ ", _formSquadList.Lines.Select(l => $"{l.Label} {string.Join("", l.Faces.Select(f => f is null ? "○" : Map11FormHints.ShortName(f.Name)[..1]))}"))}");
+            // 編成のあいだも、盤の上に隊の番号と敵の名札が出ている。
+            await Frames(10);
+            int foePlates = _plateRects3d.Count;
+            Req(_hud3d!.Visible && _hud3d.Plates.Visible && foePlates > 0, $"マップ: 編成のあいだも駒の名札が出ている（{foePlates} 枚: {string.Join("・", _plateRects3d.Select(p => p.Name).Take(6))}）");
+            Req(!_hud3d.CornersShown, "マップ: 作戦の UI（隊の札・刻のボタン）は編成のあいだ隠す");
+            Req(_plateRects3d.All(p => Overlap(p.Rect, FormRect) < 4), "マップ: 名札は編成の札の下に入らない");
+            var anyFoe = _mapPicks.Where(p => p.Foe is { Cleared: false } && _pieces3d.TryGetValue(p.Marker, out Map3DPiece? pc) && pc.Shown && pc.ScreenRect(_camera).End.Y < GetViewport().GetVisibleRect().Size.Y * (1 - FormShare)).Select(p => p.Foe!).FirstOrDefault();
+            if (anyFoe is not null)
+            {
+                FormFoeHover = anyFoe;
+                await Frames(4);
+                Req(FormFoeTipCount > 0, $"マップ: 敵の旗に触れると中身が出る（{anyFoe.Def.Name}・顔 {FormFoeTipCount} 種）");
+                if (stage == "1-1") await Shot("敵の旗に触れた");
+                FormFoeHover = null;
+                await Frames(3);
+            }
 
             if (stage == "1-1")
             {
                 // =========================== 始め（6 枚） ===========================
                 Req(_formHand.Count == St.Bench.Count && St.Bench.Count >= 6, $"始め: 手札に {St.Bench.Count} 枚が顔と名前で並ぶ（{string.Join("・", St.Bench.Select(u => Map11FormHints.ShortName(u.Def.Name)))}）");
                 Req(_formDefault.Visible && _formGo.Text == "出撃", "始め: 「既定の組み方」と「出撃」が出ている");
+                Req(_formOffers.Count == St.Offers.Count && Enumerable.Range(0, _formOffers.Count).All(_formOffers.HasArt), $"呼ぶカード: 候補 {_formOffers.Count} 枚が立ち絵つきの縦長のカードで並ぶ");
                 await Shot("始め");
 
-                // =========================== 駒を選んだ（緑と赤） ===========================
-                // 光がいちばん多く出る置き方を探す（探すのは検査・置くのは本物のクリック）: 3 枚を前1・前3・中央に置いて、残りの 1 枚を持つ。
+                // =========================== 駒を運んだときの矢印 ===========================
+                // 矢印がいちばん多く出る置き方を探す（探すのは検査・置くのは本物のクリック）: 3 枚を前1・前3・中央に置いて、残りの 1 枚を持つ。
                 var defs = St.Bench.ToList();
-                (UnitState A, UnitState B, UnitState C, UnitState X, int Score) best = default;
+                (UnitState A, UnitState B, UnitState C, UnitState X, int Seat, int Score) best = default;
                 foreach (UnitState a in defs) foreach (UnitState b in defs) foreach (UnitState c in defs) foreach (UnitState x in defs)
                 {
                     if (new[] { a, b, c, x }.Distinct().Count() < 4) continue;
                     var seats = new Dictionary<int, UnitDef> { [0] = a.Def, [1] = b.Def, [2] = c.Def };
-                    var h = Map11FormHints.All(seats, x.Def, -1);
-                    bool gain = h.Values.Any(v => v.Sign == Map11Relations.LinkSign.Gain), loss = h.Values.Any(v => v.Sign == Map11Relations.LinkSign.Loss);
-                    int score = (gain ? 10 : 0) + (loss ? 10 : 0) + h.Values.Count(v => v.Sign is not null);
-                    if (score > best.Score) best = (a, b, c, x, score);
+                    foreach (int to in new[] { 3, 4 })
+                    {
+                        var touch = Map11FormHints.Touching(Map11FormHints.Preview(seats, x.Def, to, -1), to);
+                        int score = touch.Count + touch.Select(f => f.Kind).Distinct().Count() * 3 + (touch.Any(f => f.Alive) ? 10 : 0) + (x.Def.Id == "mudo" ? 5 : 0);
+                        if (touch.Count > 0 && score > best.Score) best = (a, b, c, x, to, score);
+                    }
                 }
-                Req(best.Score > 0, "駒を選んだ: 始めの 6 枚の中に、隣どうしの関係の立つ置き方がある");
+                Req(best.Score > 0, "駒を運ぶ: 始めの 6 枚の中に、矢印の立つ置き方がある");
                 if (best.Score > 0)
                 {
                     int presses = 0;
                     foreach (var (u, seat) in new[] { (best.A, 0), (best.B, 1), (best.C, 2) })
                     {
                         await Click(HandCard(u)); presses++;
-                        Req(Holding && _formBoard.Hints is not null, $"置く: {u.Def.Name} を押すと持ち上がり、席が光る");
+                        Req(Holding && _formBoard.Placing, $"置く: {u.Def.Name} を押すと持ち上がり、置ける席が同じ淡い色で光る");
                         await Click(_formBoard.SeatRect(seat)); presses++;
                         Req(St.UnitAt(_selected, seat) == u && !Holding, $"置く: {FormationRules.SeatNames[seat]} を押すと {u.Def.Name} が置かれる");
                     }
-                    await Click(HandCard(best.X));
-                    var hints = _formBoard.Hints;
-                    int green = hints?.Values.Count(v => v.Sign == Map11Relations.LinkSign.Gain) ?? 0, red = hints?.Values.Count(v => v.Sign == Map11Relations.LinkSign.Loss) ?? 0,
-                        gold = hints?.Values.Count(v => v.Sign == Map11Relations.LinkSign.Both) ?? 0;
-                    GD.Print($"FORM_SCENE 駒を選んだ {best.X.Def.Name} を持った: {HintText()}　緑 {green} 赤 {red} 金 {gold}");
-                    Req(hints is not null && green + red + gold > 0, $"駒を選んだ: 置ける席が光る（緑 {green}・赤 {red}・金 {gold}）");
-                    Req(hints is not null && hints.Values.Where(v => v.Sign is not null).All(v => v.Words.Count > 0 && v.Words.All(w => w.Word.Length is > 0 and <= 6)), "駒を選んだ: 光る席に、元になっている線の語が付く（6 字まで）");
-                    Req(FormCardUnit?.Id == best.X.Def.Id && FormCardRect.Size.X > 0, "駒を選んだ: 選んだ駒の札が開く");
-                    await Shot("駒を選んだ");
-
-                    // =========================== 置いた後（線とひとこと） ===========================
-                    int to = hints!.OrderBy(kv => kv.Value.Sign == Map11Relations.LinkSign.Gain ? 0 : kv.Value.Sign == Map11Relations.LinkSign.Both ? 1 : kv.Value.Sign is null ? 3 : 2)
-                        .ThenBy(kv => St.UnitAt(_selected, kv.Key) is null ? 0 : 1).First().Key;
-                    Map11FormHints.Hint said = hints[to];
-                    await Drag(HandCard(best.X), _formBoard.SeatRect(to));
-                    Req(St.UnitAt(_selected, to) == best.X && !Holding, $"置く（引いて離す）: {best.X.Def.Name} を {FormationRules.SeatNames[to]} まで引いて離すと置かれる");
-                    Map11FormHints.Hint drawn = Map11FormHints.At(_formBoard.Links, to);
-                    Req(drawn.Sign == said.Sign && drawn.Words.SequenceEqual(said.Words), $"置いた後: 光の答え（{(said.Sign is { } s1 ? Map11Relations.LabelOf(s1) : "—")}）と、台に出た線（{(drawn.Sign is { } s2 ? Map11Relations.LabelOf(s2) : "—")}）が同じ");
-                    Req(_formBoard.LinkCount > 0, $"置いた後: 隣どうしに関係の線が出る（{_formBoard.LinkCount} 本）");
-                    Req(FormSayText.Length > 0 && FormSayText.Length <= 20 + 8, $"置いた後: 先頭の駒のひとこと {FormSayText}（鍵 {FormSayKey}）");
                     await Away();
+                    await Click(HandCard(best.X));
+                    await Away();
+                    Req(Holding && _formBoard.Placing && _formBoard.Arrows.All(a => !a.Bold), $"駒を持った: {best.X.Def.Name}——席は淡い色で光るだけ（良し悪しでは塗らない）・矢印はまだ薄い");
+                    Req(FormCardUnit?.Id == best.X.Def.Id && FormCardRect.Size.X > 0 && FormCardPinned, "駒を持った: 選んだ駒の札が開いて固定される");
+                    await Shot("駒を持った");
+                    await Hover(_formBoard.SeatRect(best.Seat));
+                    var want = Map11FormHints.Touching(Map11FormHints.Preview(SeatsOf(_selected), best.X.Def, best.Seat, -1), best.Seat);
+                    var bold = _formBoard.Arrows.Where(a => a.Bold).ToList();
+                    GD.Print($"FORM_SCENE 駒を運んだ {best.X.Def.Name} を {FormationRules.SeatNames[best.Seat]} の上へ: {Arrows()}");
+                    Req(_formBoard.Focus == best.Seat && bold.Count > 0 && bold.All(a => a.From == best.Seat || a.To == best.Seat), $"駒を運んだ: その席に置いた場合の矢印が濃く出る（{bold.Count} 本・出どころ → 届く先）");
+                    Req(_formBoard.Labels.Count == bold.Count && _formBoard.Labels.All(l => l.Text.Length > 0), $"駒を運んだ: 矢印の途中に語（{string.Join("・", _formBoard.Labels.Select(l => l.Text))}）");
+                    Req(want.Select(Map11FormHints.Key).OrderBy(k => k).SequenceEqual(Map11FormHints.Touching(_formBoard.Flows, best.Seat).Select(Map11FormHints.Key).OrderBy(k => k)), "駒を運んだ: 画面の矢印は、置いた後の並びから引いたものと同じ");
+                    await Shot("駒を運んだ");
+
+                    // =========================== 置いた後 ===========================
+                    var before = _formBoard.Flows.Select(Map11FormHints.Key).OrderBy(k => k).ToList();
+                    await Away();
+                    await Drag(HandCard(best.X), _formBoard.SeatRect(best.Seat));
+                    Req(St.UnitAt(_selected, best.Seat) == best.X && !Holding, $"置く（引いて離す）: {best.X.Def.Name} を {FormationRules.SeatNames[best.Seat]} まで引いて離すと置かれる");
+                    await Away();
+                    Req(_formBoard.Flows.Select(Map11FormHints.Key).OrderBy(k => k).SequenceEqual(before), $"置いた後: 運んだときの矢印と、置いた後の矢印が同じ（{before.Count} 本）");
+                    Req(_formBoard.Arrows.Count > 0 && _formBoard.Arrows.All(a => !a.Bold) && _formBoard.Labels.Count == 0, "置いた後: 隊の矢印は薄く残る（語は出さない）");
+                    Req(FormSayText.Length > 0 && FormSayText.Length <= 20 + 8, $"置いた後: ひとこと {FormSayText}（鍵 {FormSayKey}）");
                     await Shot("置いた後");
+                    await Hover(_formBoard.SeatRect(best.Seat));
+                    Req(_formBoard.Arrows.Any(a => a.Bold) && _formBoard.Arrows.Where(a => a.Bold).All(a => a.From == best.Seat || a.To == best.Seat), "駒に触れた: その駒が出す線と受ける線だけが濃くなる");
+                    Req(FormCardUnit?.Id == best.X.Def.Id && !FormCardPinned, "駒に触れた: 駒の札が一時表示される（固定ではない）");
+                    await Shot("駒に触れた");
+                    await Away();
 
                     // =========================== 入れ替える・外す ===========================
                     UnitState s0 = St.UnitAt(_selected, 0)!, s1u = St.UnitAt(_selected, 1)!;
@@ -245,17 +303,17 @@ public partial class Map11Main
                     await Click(new Rect2(handRect.End - new Vector2(30, 30), new Vector2(10, 10)));
                     Req(St.UnitAt(_selected, 2) is null && St.Bench.Count == benchBefore + 1, "外す: 席の駒を押して、手札の空いた所を押すと手札へ下がる");
 
-                    // =========================== 駒の札 ===========================
+                    // =========================== 駒の札（全文・数値・強化後） ===========================
                     await Click(_formBoard.SeatRect(0));
+                    await Away();
                     UnitDef? shown = FormCardUnit;
-                    Req(shown is not null && FormCardRect.Size.X > 0, $"駒の札: 席の駒を押すと開く（{shown?.Name}）");
+                    Req(shown is not null && FormCardRect.Size.X > 0 && FormCardPinned, $"駒の札: 席の駒を押すと開いて固定される（{shown?.Name}）");
                     Req(_formArt.Visible && _formArt.HasArt, "駒の札: 立ち絵が出る");
-                    Req(FormCardPlus.Length is > 0 and <= 20 && FormCardMinus.Length <= 20, $"駒の札: マイナス「{FormCardMinus}」とプラス「{FormCardPlus}」が 1 行ずつ（全角 20 字まで）");
-                    Req((St.Stage.Stars.EnhancePrice > 0) == (FormEnhanceButton is not null), $"駒の札: 「強化（金 n）」のボタン（{FormEnhanceButton?.Text ?? "この盤は強化なし"}）");
+                    Req(shown is not null && FormCardPlus == shown.PlusText && FormCardMinus == shown.MinusText && !FormCardPlus.EndsWith("…", StringComparison.Ordinal), $"駒の札: マイナス（{FormCardMinus.Length} 字）とプラス（{FormCardPlus.Length} 字）を切らずに全文");
+                    Req(FormCardStats.Contains("HP") && FormCardStats.Contains("攻撃") && FormCardStats.Contains("速さ"), $"駒の札: 数値「{FormCardStats}」");
+                    Req((St.Stage.Stars.EnhancePrice > 0) == (FormCardEnhance.Contains("→")), $"駒の札: 強化すると何が変わるか「{FormCardEnhance}」");
+                    Req((St.Stage.Stars.EnhancePrice > 0) == (FormEnhanceButton is not null), $"駒の札: 強化のボタン（{FormEnhanceButton?.Text ?? "この盤は強化なし"}）");
                     await Shot("駒の札");
-                    _formMore = true; RefreshFormCard();
-                    await Shot("駒の札_くわしく");
-                    _formMore = false;
                     await Click(_formBoard.SeatRect(0));   // 離す
                     await Away();
                     Req(!Holding && FormCardRect.Size.X == 0, "駒の札: 同じ駒をもう 1 度押すと離れて、札が閉じる");
@@ -266,14 +324,14 @@ public partial class Map11Main
                 await Click(_formDefault.GetGlobalRect());
                 int placed = St.Squads.Sum(q => q.Units?.Count ?? 0);
                 Req(placed > 0 && St.Bench.Count == 0, $"既定の組み方: 押すと手札が全部配られる（{string.Join("／", St.Squads.Where(q => !St.IsLocked(q.Index)).Select(q => $"{q.Label} {q.Units?.Count ?? 0}"))}）");
-                Req(FormShown, "既定の組み方: 押した後も編成の札のまま（得・損の線がそのまま見える）");
+                Req(FormShown, "既定の組み方: 押した後も編成の札のまま（隊の矢印がそのまま見える）");
                 await Away();
                 await Shot("既定の組み方");
 
                 // =========================== 出撃 → 作戦中に拠点で開く ===========================
                 await Click(_formGo.GetGlobalRect());
                 await Settle();
-                Req(!_reform && !FormShown && _hud3d!.Visible, "出撃: 札が閉じて作戦の画面（四隅の UI）に戻る");
+                Req(!_reform && !FormShown && _hud3d.Visible && _hud3d.CornersShown, "出撃: 札が閉じて作戦の画面（四隅の UI）に戻る");
                 Map11Session.TakeOpening();   // 作戦が始まった形にする（1 刻目を進める前でも「出撃」の後）
                 Select(0);
                 ToggleReform();
@@ -285,22 +343,78 @@ public partial class Map11Main
             else if (stage == "1-2")
             {
                 // =========================== 始め（持ち越し）・金の札 ===========================
-                var (call, enh, rev) = FormUses();
+                int times = FormGoldTimes();
                 await Settle();
-                GD.Print($"FORM_SCENE 1-2 の始め 金 {St.Gold} 使いどころ: 呼べる {call}・強化できる {enh}・呼び戻せる {rev}　金の札「{_formGoldNum.Text}　{_formGoldUses.Text}」光 {FormGoldGlow}");
+                GD.Print($"FORM_SCENE 1-2 の始め 金 {St.Gold} あと {times} 回　金の札「{_formGoldNum.Text}　{_formGoldUses.Text}」光 {FormGoldGlow}");
                 Req(_formGold.Visible && _formGoldNum.Text == $"金 {St.Gold}", $"金の札: 金 {St.Gold} が出ている");
-                Req((call > 0) == _formGoldUses.Text.Contains("呼べる") && (enh > 0) == _formGoldUses.Text.Contains("強化できる"), $"金の札: 使いどころの数「{_formGoldUses.Text}」");
-                Req(FormGoldGlow == (St.Gold >= 8 && call + enh + rev > 0), $"金の札: 金が 8 以上で 1 つも使っていなければ光る（金 {St.Gold}・光 {FormGoldGlow}）");
+                Req(_formGoldUses.Text == (times > 0 ? $"あと {times} 回" : "") && !_formGoldUses.Text.Contains("強化できる"), $"金の札: 「{_formGoldUses.Text}」（呼ぶ・強化のどちらかができる回数）");
+                Req(FormGoldGlow == (St.Gold >= 8 && times > 0), $"金の札: 金が 8 以上で 1 つも使っていなければ光る（金 {St.Gold}・光 {FormGoldGlow}）");
                 await Shot("始め_持ち越し");
 
-                // =========================== 呼ぶ ===========================
-                Req(_formCallBox.Visible && _formOffers.Count == St.Offers.Count && St.Offers.Count > 0, $"呼ぶ: 呼べる駒の顔が並ぶ（{string.Join("・", St.Offers.Select(d => Map11FormHints.ShortName(d.Name)))}・値段 金 {St.RecruitPrice}）");
-                Req(St.Offers.Any(d => AxisMarkOf(d).Mark.Length > 0), $"呼ぶ: 軸の印（{string.Join("", St.Offers.Select(d => AxisMarkOf(d).Mark))}）");
+                // =========================== 「活きる」の印: 呪いが届く先が、呪いを使う駒 ===========================
+                // 呪いを隣へ運ぶ駒（特性 HexLeak の持ち主）のいる隊を選ぶ。いなければ検査の仮の駒で 1 隊作る。駒は特性から引く（名前では引かない）。
+                int squad = Enumerable.Range(0, St.SquadCap).FirstOrDefault(i => St.CanReform(i) && SeatsOf(i).Values.Any(d => d.Traits.Contains(TraitId.HexLeak)), -1);
+                UnitDef leaker = UnitCatalog.All.First(d => d.Traits.Contains(TraitId.HexLeak));
+                if (squad < 0)
+                {
+                    squad = Enumerable.Range(0, St.SquadCap).First(St.CanReform);
+                    UnitState l = Fixture(leaker);
+                    St.SwapWithBench(squad, 2, St.Bench.IndexOf(l));
+                    GD.Print($"FORM_SCENE 活きる 呪いを運ぶ駒が隊にいないので、検査の仮の駒（{leaker.Name}）を {St.Squads[squad].Label} の中央へ置いた");
+                }
+                Select(squad);
+                await Settle();
+                var seatsNow = SeatsOf(squad);
+                int leakSeat = seatsNow.First(kv => kv.Value.Traits.Contains(TraitId.HexLeak)).Key;
+                var live = _formBoard.Flows.Where(f => f.From == leakSeat && f.Cargo == Map11Carry.Cargo.Dull && f.Alive).ToList();
+                GD.Print($"FORM_SCENE 活きる {St.Squads[squad].Label}: {string.Join(" ", seatsNow.OrderBy(kv => kv.Key).Select(kv => $"{FormationRules.SeatNames[kv.Key]}={Map11FormHints.ShortName(kv.Value.Name)}"))}　呪いが活きる先: {(live.Count > 0 ? string.Join("・", live.Select(f => seatsNow[f.To].Name)) : "—")}");
+                // 呪いを使う駒（特性から）を手札に用意して、呪いを運ぶ駒の隣へ運ぶ。
+                UnitDef user = UnitCatalog.All.First(d => Map11Carry.UseOf(d, Map11Carry.Cargo.Dull, squad: false) is not null && d.Traits.Contains(TraitId.Perverse));
+                UnitState? userUnit = St.Bench.FirstOrDefault(u => St.Stage.Stars.BaseOf(u.Def).Id == user.Id);
+                if (userUnit is null && !St.Squads.Any(q => q.Units is { } us && us.Any(u => St.Stage.Stars.BaseOf(u.Def).Id == user.Id)))
+                {
+                    userUnit = Fixture(user);
+                    GD.Print($"FORM_SCENE 活きる 呪いを使う駒が手札にいないので、検査の仮の駒（{user.Name}）を足した");
+                    Refresh();
+                    await Settle();
+                }
+                if (userUnit is not null)
+                {
+                    // 呪いを運ぶ駒を選ぶと、手札の「それを使う駒」の縁が光る。
+                    await Click(_formBoard.SeatRect(leakSeat));
+                    await Away();
+                    Req(_formHand.LitCount > 0 && FormHandShown(userUnit) >= 0, $"関係のある手札: {seatsNow[leakSeat].Name} を選ぶと、手札の {user.Name} の縁が光る（光った手札 {_formHand.LitCount} 枚・ほかの駒は隠さない ＝ {_formHand.Count} 枚のまま）");
+                    await Shot("関係のある手札");
+                    await Click(_formBoard.SeatRect(leakSeat));   // 離す
+                    await Away();
+                    int to = FormationRules.PlayableSlots.Where(x => x != leakSeat && FormationRules.AreAdjacent(leakSeat, x)).OrderBy(x => seatsNow.ContainsKey(x) ? 1 : 0).ThenBy(x => x).First();
+                    await Click(HandCard(userUnit));
+                    await Away();
+                    Req(_formBoard.Placing, $"活きる: {user.Name} を持った");
+                    await Hover(_formBoard.SeatRect(to));
+                    var arrow = _formBoard.Arrows.FirstOrDefault(a => a.From == leakSeat && a.To == to && a.Bold);
+                    GD.Print($"FORM_SCENE 活きる {user.Name} を {FormationRules.SeatNames[to]}（{seatsNow[leakSeat].Name} の隣）の上へ: {Arrows()}");
+                    Req(arrow.Text is { Length: > 0 } && arrow.Alive, $"活きる: 呪いを運ぶ駒の隣に、呪いを使う駒を運ぶと、矢印「{arrow.Text}」の先に印（上向きの三角）が付く");
+                    Req(_formBoard.Flashing(to), "活きる: 使う駒の顔が 1 回光る");
+                    Req(FormSayKey == "alive" && FormSayText.Contains(Map11FormHints.ShortName(user.Name)) || _formBoard.Flows.First(f => f.Alive).UsedBy[0] != to, $"活きる: 受けて使う側の駒がひとこと {FormSayText}");
+                    await Shot("活きる");
+                    await Click(_formBoard.SeatRect(to));
+                    await Away();
+                    Req(St.UnitAt(squad, to) == userUnit, $"活きる: 置いた（{FormationRules.SeatNames[to]}）");
+                    await Hover(_formBoard.SeatRect(to));
+                    await Shot("活きる_置いた後");
+                    await Away();
+                }
+
+                // =========================== 呼ぶカード ===========================
+                Req(_formCallBox.Visible && _formOffers.Count == St.Offers.Count && St.Offers.Count > 0, $"呼ぶカード: 候補が並ぶ（{string.Join("・", St.Offers.Select(d => Map11FormHints.ShortName(d.Name)))}・値段 金 {St.RecruitPrice}）");
+                Req(Enumerable.Range(0, _formOffers.Count).All(_formOffers.HasArt), "呼ぶカード: どのカードにも立ち絵");
+                Req(St.Offers.Any(d => AxisMarkOf(d).Mark.Length > 0), $"呼ぶカード: 軸の印（{string.Join("", St.Offers.Select(d => AxisMarkOf(d).Mark))}）");
                 if (St.Offers.Count > 0)
                 {
                     await Hover(_formOffers.CardRect(0));
-                    Req(FormCardUnit is not null && FormCardRect.Size.X > 0, $"呼ぶ: 触れると駒の札が開く（{FormCardUnit?.Name}・「{_formOfferNote.Text}」）");
-                    await Shot("呼ぶ");
+                    Req(FormCardUnit is not null && FormCardRect.Size.X > 0 && !FormCardPinned, $"呼ぶカード: 触れると駒の札が一時表示（{FormCardUnit?.Name}・「{_formOfferNote.Text}」）");
+                    await Shot("呼ぶカード");
                     int gold = St.Gold, hand = St.Bench.Count, price = St.RecruitPrice;
                     UnitDef want = St.Offers[0];
                     bool could = St.CanRecruit(0);
@@ -313,17 +427,22 @@ public partial class Map11Main
                     {
                         UnitState fresh = St.Bench[^1];
                         await Click(HandCard(fresh));
-                        Req(FormEnhanceButton is { Disabled: false } || St.EnhanceBlock(fresh) is not null, $"強化: 駒の札に「{FormEnhanceButton?.Text}」（{St.EnhanceBlock(fresh) ?? "押せる"}）");
+                        await Away();
+                        Req(FormEnhanceButton is { Disabled: false } || St.EnhanceBlock(fresh) is not null, $"強化: 駒の札に「{FormEnhanceButton?.Text}」と「{FormCardEnhance}」（{St.EnhanceBlock(fresh) ?? "押せる"}）");
                         if (FormEnhanceButton is { Disabled: false } en)
                         {
                             int g0 = St.Gold, cost = St.EnhancePrice;
-                            string before = St.StarText(fresh.Def);
+                            string beforeStar = St.StarText(fresh.Def);
                             await Click(en.GetGlobalRect());
-                            Req(St.Gold == g0 - cost, $"強化: 押すと金が {cost} 減り、☆が進む（{before} → {(St.Bench.Count > 0 ? St.StarText(St.Bench[^1].Def) : "?")}）");
+                            await Away();
+                            Req(St.Gold == g0 - cost, $"強化: 押すと金が {cost} 減り、☆が進む（{beforeStar} → {(St.Bench.Count > 0 ? St.StarText(St.Bench[^1].Def) : "?")}）");
                             await Shot("強化");
                         }
                         ClearHold(); Refresh();
                     }
+                    // 金が足りないカードは暗い。
+                    await Settle();
+                    Req(Enumerable.Range(0, _formOffers.Count).All(i => _formOffers.IsDark(i) == !St.CanRecruit(i)), $"呼ぶカード: 金が足りないカードは暗く（金 {St.Gold}・暗い {Enumerable.Range(0, _formOffers.Count).Count(_formOffers.IsDark)} 枚）");
                 }
 
                 // =========================== レリック ===========================
@@ -349,9 +468,8 @@ public partial class Map11Main
                         UnitState? holder = St.UnitAt(_selected, seat);
                         Req(holder?.Relic == relic && _holdRelic is null, $"レリック: 駒を押すと持たせる（{holder?.Def.Name} に {RelicCatalog.Info(relic).Name}）");
                         await Away();
-                        await Shot("レリック_付けた");
                     }
-                    await Click(_formTabCall.GetGlobalRect());
+                    await Click(_formTabRelic.GetGlobalRect());
                 }
 
                 // =========================== 作戦中の中間拠点 ===========================
@@ -360,11 +478,12 @@ public partial class Map11Main
                 Req(opened && FormShown, $"作戦中の中間拠点: {PlaceName(St.Squads[_selected].Pos)} で札が開く（作戦ターン {Map11Session.ShownTurn}）");
                 Req(!Map11Clock.Running, "作戦中の中間拠点: 時計は止まっている");
                 Req(!_formationScreen.Visible && !CoverShown, "作戦中の中間拠点: 盤はそのまま見える（暗幕・盤を隠す窓なし）");
+                Req(_formSquadList.Lines.Any(l => l.Dim) || St.Squads.Take(St.SquadCap).All(q => St.CanReform(q.Index)), "作戦中の中間拠点: 道の上の隊は、隊の一覧で「道の上」と出る");
                 await Shot("作戦中の中間拠点");
             }
             else
             {
-                // =========================== 手札が多い（25 枚） ===========================
+                // =========================== 手札が多い（25 枚）・並び替え ===========================
                 await Shot("始め_持ち越し");
                 var own = St.Bench.Concat(St.Squads.SelectMany(q => q.Units ?? new List<UnitState>())).Select(u => St.Stage.Stars.On ? St.Stage.Stars.BaseOf(u.Def).Id : u.Def.Id).ToHashSet();
                 int added = 0;
@@ -372,7 +491,7 @@ public partial class Map11Main
                 {
                     if (St.Bench.Count >= 25) break;
                     if (!own.Add(d.Id)) continue;
-                    St.Bench.Add(BattleEngine.Materialize(Formation.Build(front1: d), BattleContext.PlayerTeam)[0]);
+                    Fixture(d);
                     added++;
                 }
                 Refresh();
@@ -380,9 +499,26 @@ public partial class Map11Main
                 GD.Print($"FORM_SCENE 手札が多い 検査の仮の駒を {added} 枚足して手札 {St.Bench.Count} 枚");
                 Req(_formHand.Count >= 25 && _formHand.Fits, $"手札が多い: {_formHand.Count} 枚が札の中に収まる（顔 {_formHand.FaceSize:F0}px）");
                 await Shot("手札25枚");
-                await Click(HandCard(St.Bench[^1]));
-                Req(Holding && FormCardUnit is not null, "手札が多い: いちばん後ろの 1 枚も押せる");
-                await Shot("手札25枚_選んだ");
+                UnitState lastUnit = St.Bench[^1];
+                await Click(_formSortButton.GetGlobalRect());
+                await Click(_formSortButton.GetGlobalRect());
+                Req(_formSortButton.Text.Contains("名前") && _formHand.Count == St.Bench.Count && FormHandShown(lastUnit) >= 0, $"並び替え: 「{_formSortButton.Text}」——並びが替わるだけで、枚数は同じ（絞り込みではない）");
+                await Click(HandCard(lastUnit));
+                await Away();
+                Req(Holding && FormCardUnit?.Id == lastUnit.Def.Id, $"並び替え: 並び替えた後も、押した駒が持ち上がる（{lastUnit.Def.Name}）");
+                // 矢印が多い隊（8 本以上）: 触れた駒の線だけ濃く・ほかは薄く。
+                ClearHold(); Refresh();
+                int busy = Enumerable.Range(0, St.SquadCap).OrderByDescending(i => Map11Carry.Flows(SeatsOf(i)).Count).First();
+                Select(busy);
+                await Settle();
+                int total = _formBoard.Flows.Count;
+                int hot = SeatsOf(busy).Keys.OrderByDescending(x => Map11FormHints.Touching(_formBoard.Flows, x).Count).First();
+                await Shot("矢印が多い隊");
+                await Hover(_formBoard.SeatRect(hot));
+                GD.Print($"FORM_SCENE 矢印が多い隊 {St.Squads[busy].Label}: 線 {total} 本 → 描く矢印 {_formBoard.Arrows.Count} 本（同じ向き・同じ種類はまとめる）・{FormationRules.SeatNames[hot]} に触れて濃い {_formBoard.Arrows.Count(a => a.Bold)} 本: {Arrows()}");
+                Req(_formBoard.Arrows.Count <= total && _formBoard.Arrows.Where(a => a.Bold).All(a => a.From == hot || a.To == hot), $"矢印が多い隊: 触れた駒の線だけ濃くなる（線 {total} 本）");
+                await Shot("矢印が多い隊_駒に触れた");
+                await Away();
             }
         }
         catch (Exception e) { fails.Add("例外: " + e.Message); GD.PrintErr(e.ToString()); }
@@ -561,59 +697,102 @@ public partial class Map11Main
     }
 
     // =================================================================================
-    // 光の門（頭なし）: 得・損の光の答えが、本当に置いた後の台の線と同じ
+    // 関係の門（頭なし・`--form-relation-smoke`・第483期の `--form-hint-smoke` を矢印に合わせて作り直した）
+    //   (a) 駒の持つ特性はどれも「線を出す ／ 運ばれたものを使う ／ 列で変わる ／ 席に関係しない」のどれかに分けてある
+    //   (b) 関係の表（`Map11Relations`）の線を出す札と、運ぶものの表（`Map11Carry.Lines`）の鍵が同じ・語は全角 6 字以内・「使う特性」に持ち主がいる
+    //   (c) 全部の駒 × 60 通りの並びで、画面の矢印（置く前に見せるもの）が、本当に置いた後の台の読み方（会戦の台と同じ式）と食い違わない
     // =================================================================================
 
-    private async Task FormHintSmoke()
+    private async Task FormRelationSmoke()
     {
-        int checkedCount = 0, lit = 0, wrong = 0, lineups = 0;
-        var signs = new Dictionary<string, int> { ["得"] = 0, ["損"] = 0, ["両方"] = 0, ["—"] = 0 };
+        var fails = new List<string>();
+        int checkedCount = 0, arrows = 0, alive = 0, wrong = 0, lineups = 0;
         var words = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var kinds = new SortedDictionary<string, int>(StringComparer.Ordinal);
         try
         {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            // ---- (a) 特性の 4 分け ----
+            var held = UnitCatalog.All.SelectMany(d => d.Traits).Distinct().ToList();
+            var none = Map11Carry.Unclassified(UnitCatalog.All);
+            var byClass = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            foreach (TraitId t in held)
+                foreach (string c in Map11Carry.ClassesOf(t)) byClass[c] = byClass.GetValueOrDefault(c) + 1;
+            GD.Print($"FORM_RELATION (a) 駒 {UnitCatalog.All.Count()} 体の持つ特性 {held.Count} 種: {string.Join("・", byClass.Select(kv => $"{kv.Key} {kv.Value}"))}（重なりあり）・分けていない {none.Count}");
+            foreach (var (t, who) in none) { GD.Print($"FORM_RELATION_FAIL 分けていない特性 {t}（持ち主: {who}）——`Map11Carry` の 線 ／ 使う ／ 列 ／ 席に関係しない のどれかに足す"); fails.Add($"分けていない特性 {t}"); }
+            // ---- (b) 表どうしの突き合わせ ----
+            var ruleKeys = Map11Relations.Table.Select(x => x.Id).ToHashSet();
+            foreach (TraitId t in ruleKeys.Where(t => !Map11Carry.Lines.ContainsKey(t))) fails.Add($"線を出す札 {t} に、運ぶものが書いていない");
+            foreach (TraitId t in Map11Carry.Lines.Keys.Where(t => !ruleKeys.Contains(t))) fails.Add($"運ぶものの表の {t} は、関係の表に線が無い");
+            foreach (var (t, line) in Map11Carry.Lines) if (line.Word.Length is 0 or > 6) fails.Add($"矢印の語「{line.Word}」（{t}）が全角 6 字を超える");
+            foreach (var (cargo, list) in Map11Carry.Users)
+                foreach (Map11Carry.Use u in list)
+                {
+                    var who = UnitCatalog.All.Where(d => d.Traits.Contains(u.Trait)).Select(d => d.Name).ToList();
+                    GD.Print($"FORM_RELATION_USE {Map11Carry.CargoLabel(cargo)}\t{u.Trait}\t{(u.Squad ? "隊にいれば" : "受けた本人")}\t{string.Join("・", who)}\t{u.Why}");
+                    if (who.Count == 0) fails.Add($"「使う特性」{u.Trait}（{Map11Carry.CargoLabel(cargo)}）の持ち主が 1 体もいない");
+                }
+            foreach (var (t, line) in Map11Carry.Lines.OrderBy(kv => kv.Value.Cargo).ThenBy(kv => kv.Key.ToString(), StringComparer.Ordinal))
+                GD.Print($"FORM_RELATION_LINE {Map11Carry.CargoLabel(line.Cargo)}\t{Map11Carry.KindLabel(line.Kind)}\t{line.Word}\t{t}\t{string.Join("・", UnitCatalog.All.Where(d => d.Traits.Contains(t)).Select(d => d.Name))}");
+            foreach (var (t, row) in Map11Carry.Rows)
+                GD.Print($"FORM_RELATION_ROW {row.Row}\t{row.Word}\t{t}\t{string.Join("・", UnitCatalog.All.Where(d => d.Traits.Contains(t)).Select(d => d.Name))}\t{row.Why}");
+            // 指示書の例: 呪いを隣へ運ぶ駒の隣に、呪いを力にする駒 → 「活きる」。駒は特性から引く。
+            UnitDef leak = UnitCatalog.All.First(d => d.Traits.Contains(TraitId.HexLeak));
+            foreach (UnitDef user in UnitCatalog.All.Where(d => Map11Carry.UseOf(d, Map11Carry.Cargo.Dull, squad: false) is not null))
+            {
+                var f = Map11Carry.Flows(new Dictionary<int, UnitDef> { [2] = leak, [0] = user }).FirstOrDefault(x => x.From == 2 && x.To == 0 && x.Trait == TraitId.HexLeak);
+                GD.Print($"FORM_RELATION 例 {leak.Name}（中央）の隣に {user.Name}（前1）: {(f is null ? "線なし" : $"「{f.Word}」{Map11Carry.KindLabel(f.Kind)}・活きる {f.Alive}")}");
+                if (f is not { Alive: true }) fails.Add($"{leak.Name} の隣の {user.Name} に「活きる」の印が付かない");
+            }
+
+            // ---- (c) 画面の矢印 ＝ 本当に置いた後の台の線 ----
             FormCloseCovers();
             _reform = true; _selected = 0;
-            // 手札を「編成に選べる全部の駒」にする（検査の仮の駒・盤は進めない）。
             foreach (Map11State.Squad q in St.Squads)
                 if (St.CanReform(q.Index) && q.Units is { } us)
                     foreach (UnitState u in us.ToList()) St.SwapWithBench(q.Index, u.Slot, -1);
             var have = St.Bench.Select(u => u.Def.Id).ToHashSet();
             foreach (UnitDef d in UnitCatalog.All)
                 if (have.Add(d.Id)) St.Bench.Add(BattleEngine.Materialize(Formation.Build(front1: d), BattleContext.PlayerTeam)[0]);
-            // 会戦の台と同じ読み方: 隊の生きている駒を席で引いて `Map11Relations.Of`（`FillClash` と同じ式）。
-            List<Map11Relations.Link> Stand() => Map11Relations.Of(St.PeekSquad(0).Where(u => u.IsAlive).GroupBy(u => u.Slot).ToDictionary(grp => grp.Key, grp => grp.First().Def));
-            void Compare(Map11FormHints.Hint hint, int slot, string what)
+            // 会戦の台と同じ読み方: 隊の生きている駒を席で引いて線を引く（`FillClash` と同じ式）。運ぶものと「活きる」は `Map11Carry` が足す。
+            Dictionary<int, UnitDef> StandSeats() => St.PeekSquad(0).Where(u => u.IsAlive).GroupBy(u => u.Slot).ToDictionary(grp => grp.Key, grp => grp.First().Def);
+            void Compare(List<Map11Carry.Flow> shown, string what)
             {
-                Map11FormHints.Hint drawn = Map11FormHints.At(Stand(), slot);
+                var seats = StandSeats();
+                var drawn = Map11Carry.Flows(seats);
+                var clash = Map11Relations.Of(seats);
                 checkedCount++;
-                string label = hint.Sign is { } sg ? Map11Relations.LabelOf(sg) : "—";
-                signs[label]++;
-                if (hint.Sign is not null) lit++;
-                foreach (var (w, _) in hint.Words) words[w] = words.GetValueOrDefault(w) + 1;
-                if (hint.Sign == drawn.Sign && hint.Words.SequenceEqual(drawn.Words)) return;
+                arrows += shown.Count;
+                alive += shown.Count(f => f.Alive);
+                foreach (Map11Carry.Flow f in shown) { words[f.Word] = words.GetValueOrDefault(f.Word) + 1; string k = Map11Carry.KindLabel(f.Kind); kinds[k] = kinds.GetValueOrDefault(k) + 1; }
+                bool same = shown.Select(Map11FormHints.Key).OrderBy(k => k, StringComparer.Ordinal).SequenceEqual(drawn.Select(Map11FormHints.Key).OrderBy(k => k, StringComparer.Ordinal))
+                    // 会戦の台の線（色つきの線）と、矢印の（出どころ・届く先・札）が 1 本ずつ対応する。
+                    && shown.Select(f => $"{f.From}>{f.To}:{f.Trait}").OrderBy(k => k, StringComparer.Ordinal).SequenceEqual(clash.Select(l => $"{l.From}>{l.To}:{l.Trait}").OrderBy(k => k, StringComparer.Ordinal));
+                if (same) return;
                 wrong++;
-                if (wrong <= 12) GD.Print($"FORM_HINT_FAIL {what}: 光 {label}({string.Join("・", hint.Words.Select(x => x.Word))}) ≠ 台 {(drawn.Sign is { } d2 ? Map11Relations.LabelOf(d2) : "—")}({string.Join("・", drawn.Words.Select(x => x.Word))})");
+                if (wrong <= 12) GD.Print($"FORM_RELATION_FAIL {what}: 画面 [{string.Join(" ", shown.Select(Map11FormHints.Key))}] ≠ 台 [{string.Join(" ", drawn.Select(Map11FormHints.Key))}]");
             }
-            var rng = new Random(483);
+            var rng = new Random(484);
             int[] seatsAll = FormationRules.PlayableSlots.ToArray();
+            var seen = new HashSet<string>();
             for (int round = 0; round < 60; round++)
             {
-                // 並びを作る: 0〜4 枚を無作為の席へ（前の並びは手札へ戻す）。
                 foreach (UnitState u in St.PeekSquad(0).ToList()) St.SwapWithBench(0, u.Slot, -1);
                 int n = round % 5;
                 foreach (int seat in seatsAll.OrderBy(_ => rng.Next()).Take(n)) St.SwapWithBench(0, seat, rng.Next(St.Bench.Count));
                 lineups++;
                 var before = SeatsOf(0);
-                // (1) 手札の駒を各席へ: 光の答え → 本当に置く → 台の線 → 戻す。
-                foreach (UnitState held in St.Bench.OrderBy(_ => rng.Next()).Take(14).ToList())
+                // (1) 手札の駒を各席へ——全部の駒が 60 通りのどこかで必ず持たれるよう、並びごとに 14 体ずつ順に回す。
+                var bench = St.Bench.OrderBy(u => u.Def.Id, StringComparer.Ordinal).ToList();
+                foreach (UnitState heldUnit in Enumerable.Range(0, 14).Select(k => bench[(round * 14 + k) % bench.Count]).Distinct().ToList())
                     foreach (int to in seatsAll)
                     {
-                        Map11FormHints.Hint hint = Map11FormHints.Of(before, held.Def, to, -1);
-                        int index = St.Bench.IndexOf(held);
+                        seen.Add(heldUnit.Def.Id);
+                        var shown = Map11FormHints.Preview(before, heldUnit.Def, to, -1);
+                        int index = St.Bench.IndexOf(heldUnit);
                         bool occupied = St.UnitAt(0, to) is not null;
                         if (!St.SwapWithBench(0, to, index)) { wrong++; continue; }
-                        Compare(hint, to, $"手札の {held.Def.Name} → {FormationRules.SeatNames[to]}（並び {string.Join("・", before.OrderBy(kv => kv.Key).Select(kv => $"{FormationRules.SeatNames[kv.Key]}={kv.Value.Name}"))}）");
+                        Compare(shown, $"手札の {heldUnit.Def.Name} → {FormationRules.SeatNames[to]}（並び {string.Join("・", before.OrderBy(kv => kv.Key).Select(kv => $"{FormationRules.SeatNames[kv.Key]}={kv.Value.Name}"))}）");
                         St.SwapWithBench(0, to, occupied ? index : -1);
                     }
                 // (2) 席の駒をほかの席へ（入れ替え）。
@@ -621,20 +800,21 @@ public partial class Map11Main
                     foreach (int to in seatsAll)
                     {
                         if (to == from) continue;
-                        Map11FormHints.Hint hint = Map11FormHints.Of(before, before[from], to, from);
+                        var shown = Map11FormHints.Preview(before, before[from], to, from);
                         if (!St.SwapSeats(0, from, 0, to)) { wrong++; continue; }
-                        Compare(hint, to, $"{FormationRules.SeatNames[from]} の {before[from].Name} → {FormationRules.SeatNames[to]}");
+                        Compare(shown, $"{FormationRules.SeatNames[from]} の {before[from].Name} → {FormationRules.SeatNames[to]}");
                         St.SwapSeats(0, from, 0, to);
                     }
             }
+            var missed = UnitCatalog.All.Where(d => !seen.Contains(d.Id)).Select(d => d.Name).ToList();
+            if (missed.Count > 0) fails.Add($"(c) 1 度も持たれなかった駒: {string.Join("・", missed)}");
+            if (wrong > 0) fails.Add($"(c) 画面の矢印と台の線の食い違い {wrong}");
         }
-        catch (Exception e) { wrong++; GD.PrintErr("FORM_HINT_SMOKE 例外 " + e); }
-        GD.Print($"FORM_HINT_SMOKE 光の内訳 {string.Join(" ", signs.Select(kv => $"{kv.Key} {kv.Value}"))}　線の語 {string.Join(" ", words.Select(kv => $"{kv.Key} {kv.Value}"))}");
-        // Phase 0 の表に使う: 席から引ける関係の表（札 → 語・得 ／ 損・形）。
-        foreach (var (id, rule) in Map11Relations.Table.OrderBy(x => x.Rule.Sign).ThenBy(x => x.Rule.Word, StringComparer.Ordinal))
-            GD.Print($"FORM_HINT_RULE {Map11Relations.LabelOf(rule.Sign)}\t{rule.Word}\t{rule.Shape}\t{(rule.Conditional ? "条件つき" : "いつも")}\t{id}\t{string.Join("・", UnitCatalog.All.Where(d => d.Traits.Contains(id)).Select(d => d.Name))}\t{rule.Mean}");
-        bool ok = wrong == 0 && checkedCount > 2000 && lit > 100;
-        GD.Print($"FORM_HINT_SMOKE_COMPLETE stage={St.Stage.Id} lineups={lineups} checked={checkedCount} lit={lit} wrong={wrong} ok={ok}");
+        catch (Exception e) { fails.Add("例外: " + e.Message); GD.PrintErr("FORM_RELATION_SMOKE 例外 " + e); }
+        GD.Print($"FORM_RELATION (c) 矢印の種類 {string.Join(" ", kinds.Select(kv => $"{kv.Key} {kv.Value}"))}　語 {string.Join(" ", words.Select(kv => $"{kv.Key} {kv.Value}"))}");
+        foreach (string f in fails) GD.Print("FORM_RELATION_FAIL " + f);
+        bool ok = fails.Count == 0 && checkedCount > 2000 && arrows > 1000;
+        GD.Print($"FORM_RELATION_SMOKE_COMPLETE units={UnitCatalog.All.Count()} lineups={lineups} checked={checkedCount} arrows={arrows} alive={alive} wrong={wrong} ok={ok} failed={fails.Count}");
         GetTree().Quit(ok ? 0 : 1);
     }
 }

@@ -334,6 +334,10 @@ void fragment() {
     /// <summary>遊ぶ UI を出し入れする（今の窓＝編成の画面を開いているあいだは隠す）。</summary>
     internal void SetShown(bool shown) => Visible = shown;
 
+    /// <summary>四隅の UI（題字・金・隊の札・刻のボタン）だけを出し入れする（第484期: 編成のあいだは隠すが、駒と拠点の名札は出したまま）。</summary>
+    internal void SetCornersShown(bool shown) { if (_root.Visible != shown) _root.Visible = shown; }
+    internal bool CornersShown => _root.Visible;
+
     internal void SetHeader(string title, string turn, string goal)
     {
         _title.Text = title; _turn.Text = turn; _goal.Text = goal;
@@ -483,6 +487,7 @@ void fragment() {
     /// <summary>遊ぶ UI が占める四角（名札を重ねないため・3D のレイアウトの検査も使う）。</summary>
     internal IEnumerable<Rect2> Blocks()
     {
+        if (!_root.Visible) yield break;   // 第484期: 四隅の UI を隠しているあいだは、名札の邪魔をしない
         foreach (Node child in _root.GetChildren())
             if (child is Control { Visible: true } c) yield return c.GetGlobalRect();
     }

@@ -531,6 +531,9 @@ public partial class ClashBoard : Control
     private List<Seat> _seats = new();
     private List<Map11Relations.Link> _links = new();
     private HashSet<int> _risk = new();
+    private HashSet<(int From, int To, TraitId Trait)> _alive = new();
+    /// <summary>「活きる」の印が付いた線の数（検査が読む）。</summary>
+    internal int AliveCount => _alive.Count;
     private readonly Control _marks = new() { MouseFilter = MouseFilterEnum.Ignore };
     private readonly List<UnitFaceIcon> _faces = new();
     private const float Face = 62, StepX = 104, StepY = 74;
@@ -590,6 +593,9 @@ public partial class ClashBoard : Control
     {
         _seats = seats;
         _links = links ?? new List<Map11Relations.Link>();
+        // 第484期: 「活きる」の印は編成の札と同じ出どころ（`Map11Carry.Flows`——届いた先か同じ隊の駒が、運ばれたものを使う）。
+        _alive = _links.Count == 0 ? new HashSet<(int, int, TraitId)>()
+            : Map11Carry.Flows(seats.Where(s => s.Alive).GroupBy(s => s.Slot).ToDictionary(g => g.Key, g => g.First().Def)).Where(f => f.Alive).Select(f => (f.From, f.To, f.Trait)).ToHashSet();
         _risk = new HashSet<int>();
         foreach (UnitFaceIcon f in _faces) { RemoveChild(f); f.QueueFree(); }
         _faces.Clear();
@@ -635,6 +641,14 @@ public partial class ClashBoard : Control
         {
             Color c = SeatLinks.ColorOf(l.Sign);
             DrawLine(Centre(l.From), Centre(l.To), new Color(c.R, c.G, c.B, 0.9f), l.Conditional ? 2f : 4f, true);
+            // 第484期: 矢印の向き（出どころ → 届く先）と、「活きる」の印（上向きの三角）を足す。色は今のまま。
+            Vector2 d = (Centre(l.To) - Centre(l.From)).Normalized(), n = new(-d.Y, d.X), tip = Centre(l.To) - d * (Face / 2 + 4);
+            DrawColoredPolygon(new[] { tip, tip - d * 11 + n * 6, tip - d * 11 - n * 6 }, new Color(c.R, c.G, c.B, 0.95f));
+            if (_alive.Contains((l.From, l.To, l.Trait)))
+            {
+                Vector2 m = tip - d * 18 + n * 12;
+                DrawColoredPolygon(new[] { m + new Vector2(0, -7), m + new Vector2(6, 5), m + new Vector2(-6, 5) }, FormBoard.AliveColor);
+            }
         }
         Font font = SeatLinks.LabelFont;
         foreach (Seat s in _seats)

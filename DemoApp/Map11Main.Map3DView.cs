@@ -402,13 +402,15 @@ public partial class Map11Main
         if (_headerBand is not null) _headerBand.Visible = _reform && !Form3DOn;
         _headline.Visible = _toast.Visible = _reform && !Form3DOn;   // 第483期: 編成の札は自分で出来事の 1 行を持つ
         if (_portalInfo is not null) _portalInfo.Visible = false;
-        _hud3d.SetShown(!_reform && !StoryShown);   // 第481期: 会話の画面のあいだは四隅の UI も隠す
+        bool form = _reform && Form3DOn;   // 第484期: 新しい編成の札のあいだも、盤の上の名札（隊の番号・敵の名前）は出したまま——四隅の UI だけ隠す
+        _hud3d.SetShown((!_reform || form) && !StoryShown);   // 第481期: 会話の画面のあいだは四隅の UI も隠す
+        _hud3d.SetCornersShown(!form);
         ProcessForm3D((float)delta);   // 第483期: 編成の札（光の脈・金の札の光・盤の上の輪）
         ProcessClash3D((float)delta);   // 第479期の追記: 遭遇の台（下 1／3）と盤の上の輪
         ProcessRadar3D(!_reform);   // 第477期: 画面の外の知らせ・全体図・歩く敵の赤い点線
         ProcessHunter3D((float)delta);   // 第480期: 狩る者の登場・赤い点線・目の印・「生還」・勇者の HP の棒
         _hud3d.Plates.Visible = !RelicPickShown;   // 第481期 §4-2: レリックの候補の窓が出ているあいだは、駒と拠点の名札を隠す（窓に重なっていた）
-        if (_reform) return;
+        if (_reform && !form) return;
 
         // 第476期（自分で遊んで見つけた）: 行き先に触れているあいだは、出来事の 1 行より案内の 1 行（経路上の敵・「峠の関: 硬い・賞金 14」・拠点が空になる）を先に出す
         // ——編成を終えた直後の 3 秒は「編成を終えました」が案内を隠していた。
@@ -422,14 +424,14 @@ public partial class Map11Main
 
         // ---- 行ける先のマスを光らせ、「あと n」を出す（行けるかどうかは今の画面の行き先の札が押せるかだけを読む） ----
         Map11State.Squad sel = St.Squads[_selected];
-        bool chosen = _guideSquadChosen && !sel.Lost && !St.Finished;
+        bool chosen = _guideSquadChosen && !sel.Lost && !St.Finished && !form;   // 編成のあいだは行き先を出さない
         Dest now = Map11Session.Destinations[_selected];
         // 第476期（不具合 4）: 窓（遭遇・迎撃・結果・確かめ・連戦・頭の札）が出ているあいだは「あと n」を出さない（窓の上に透けて出ていた）。
         // 第479期: 遭遇・迎撃・連戦は横の札になった（盤は見えたまま）——行き先の札・道の点線は出さないが、名札は出しておく。
-        bool modal = CoverShown || SideShown;
+        bool modal = CoverShown || SideShown || form;
         var sideRects = SideRects().ToList();
         // 第479期: 拠点が空になる行き先（触れているマスか、今の行き先）なら、拠点の名札を赤く点滅させ、歩いてくる敵の点線を太くする（文は出さない）。
-        _homeWarn3d = !St.Finished && _guideSquadChosen && !sel.Lost && St.CanSend(_selected)
+        _homeWarn3d = !form && !St.Finished && _guideSquadChosen && !sel.Lost && St.CanSend(_selected)
                       && EmptiesHome(_selected, _hoverDestination is { Node.Disabled: false } hd ? hd.Dest : now);
         // 第476期（不具合 1・2）: 敵の拠点へは<b>最短の道の 1 つだけ</b>を、本陣の大きな台に出す（今の行き先が敵の拠点ならそれ）。
         // 道の途中の小さな丸（経路ごとの入口）はマスに見えないよう隠す——回り道で入りたいときは、その道のマスを先に選ぶ。
@@ -477,7 +479,7 @@ public partial class Map11Main
                 else if (block.Position.X >= center.X) region = new Rect2(region.Position, new Vector2(Math.Max(0, block.Position.X - region.Position.X), region.Size.Y));
                 else region = new Rect2(block.End.X, region.Position.Y, Math.Max(0, region.End.X - block.End.X), region.Size.Y);
             }
-            d.Node.MouseFilter = covered ? Control.MouseFilterEnum.Ignore : Control.MouseFilterEnum.Stop;
+            d.Node.MouseFilter = covered || form ? Control.MouseFilterEnum.Ignore : Control.MouseFilterEnum.Stop;
             d.Node.Position = region.Position / _uiScale;
             d.Node.Size = region.Size / _uiScale;
             // 「あと n」の札（選んだ隊がそこまで歩く作戦ターン・今の 2D と同じ数）。

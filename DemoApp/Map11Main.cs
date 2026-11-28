@@ -322,7 +322,7 @@ public partial class Map11Main : Node3D
         if (_draftSmoke && St.Turn == 0 && St.Battles == 0 && !Map11Session.TurnRunning)
             Map11Session.Reset(0);
         StartPlay3D(args);   // 第476期 §3-3（引数が無ければ何もしない）
-        if (args.Contains("--form-hint-smoke", StringComparer.Ordinal)) Callable.From(() => { _ = FormHintSmoke(); }).CallDeferred();   // 第483期: 得・損の光の門（頭なし）
+        if (args.Contains("--form-relation-smoke", StringComparer.Ordinal) || args.Contains("--form-hint-smoke", StringComparer.Ordinal)) Callable.From(() => { _ = FormRelationSmoke(); }).CallDeferred();   // 第484期: 関係の門（頭なし・第483期の `--form-hint-smoke` も同じ門）
         else if (args.Contains("--map-addendum-smoke", StringComparer.Ordinal)) Callable.From(AddendumSmoke).CallDeferred();
         else if (args.Contains("--map-layout-smoke", StringComparer.Ordinal)) Callable.From(LayoutSmoke).CallDeferred();
         else if (args.Contains("--map-guide-smoke", StringComparer.Ordinal)) Callable.From(GuideSmoke).CallDeferred();

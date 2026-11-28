@@ -5,16 +5,18 @@ using System.Collections.Generic;
 using System.Linq;
 
 // =====================================================================================
-// 編成の札（第483期・指示書 design/PHASE483_FORMATION_SCREEN_SPEC.md・3D の層だけ）。
+// 編成の札（第483期 → 第484期に作り替えた・3D の層だけ）。
+// 指示書 design/PHASE483_FORMATION_SCREEN_SPEC.md ／ design/PHASE484_FORMATION_RELATIONS_SPEC.md。
 //
-// 盤を隠さない。編成・呼ぶ・強化・レリックを、画面の下 1／3 の札 1 枚で行う（会戦の台と同じ場所・同じ並び——味方は左・前列が右側）。
+// 盤を隠さない。編成・呼ぶ・強化・レリックを、画面の下 40% の札 1 枚で行う（会戦の台と同じ並び——味方は左・前列が右側）。
 //
-//   左から   隊の切り替え ｜ 隊の 5 席の台（ひとこと・関係の線）｜ 手札（顔の丸と名前）｜ 金の札・呼ぶ ／ レリック・既定の組み方・出撃
-//   右上     駒の札（駒を押す ／ 触れると開く: 立ち絵・名前・マイナス 1 行・プラス 1 行・☆・強化 ほか・詳しい文は折りたたみ）
-//   盤の上   いま組んでいる隊の足元に青い輪
+//   左から 4 列   隊の一覧（1 隊 1 行・5 体の顔）｜ 編成（5 席・列の札・矢印）｜ 手札（顔と名前・並び替え）｜ 仲間を呼ぶ（金の札・縦長のカード・レリック・既定の組み方・出撃）
+//   右上          駒の札（触れると一時表示・押すと固定: 立ち絵・名前・☆・HP／攻撃／速さ・マイナスとプラスの全文・強化で何が変わるか・強化 ほか）
+//   盤の上        いま組んでいる隊の足元に青い輪。隊の番号と敵の名札は出したまま・敵の旗に触れると中身
 //
-// 持ち上げ方は「押して選ぶ → 席を押す」。押したまま席まで引いて離しても同じ（押した所で選び、離した所で置く）。
-// 駒を持っているあいだ、置ける席が 得 ＝ 緑 ／ 損 ＝ 赤 ／ 両方 ＝ 金 に光る（`Map11FormHints`——置いた後に台に出る線と同じ口に聞く）。
+// 関係は矢印で見せる（第484期）。席を赤・緑で塗らない——駒を持つと置ける席は同じ淡い色で光るだけ。
+// 持った駒を席の上へ運ぶと、そこに置いた場合の矢印（誰から誰へ・語・線の形で種類）。届いた先がそれを使う駒なら「活きる」の印（上向きの三角）。
+// 矢印の出どころは `Map11Carry.Flows`（中は `Map11Relations.Of` ＝ 会戦の台の線と同じ口）。
 //
 // **画面は判定を 1 つも持たない。** 置く・外す・入れ替える・呼ぶ・強化・レリックは、今の 2D の編成画面と同じ口
 // （`OnSquadSlot` ／ `OnBenchPressed` ／ `PressEnhance` ／ `Map11State` の `Recruit` ほか）を呼ぶだけ。
@@ -22,8 +24,10 @@ using System.Linq;
 // =====================================================================================
 public partial class Map11Main
 {
-    /// <summary>3D のとき、新しい編成の札を既定で使うか（`--form3d` で入れる・`--form-old` で今の画面）。</summary>
+    /// <summary>3D のとき、新しい編成の札を既定で使うか（`--form-old` で今の画面）。</summary>
     internal const bool Form3DDefault = true;
+    /// <summary>札の高さ（画面の高さに対して・固定）。</summary>
+    internal const float FormShare = 0.40f;
     private static bool _form3dFlag = ReadForm3DFlag();
     private static bool ReadForm3DFlag()
     {
@@ -34,23 +38,27 @@ public partial class Map11Main
     internal static bool Form3DOn => Map3DMode.Active && _form3dFlag;
 
     private Control? _form;
-    private PanelContainer _formPanel = null!, _formCard = null!, _formGold = null!;
+    private PanelContainer _formPanel = null!, _formCard = null!, _formGold = null!, _formFoeTip = null!;
     private FormBoard _formBoard = null!;
-    private FormFaces _formHand = null!, _formOffers = null!;
+    private FormFaces _formHand = null!;
+    private FormSquadList _formSquadList = null!;
+    private FormCallCards _formOffers = null!;
     private FormPortrait _formArt = null!;
     private UnitFaceIcon _formGhost = null!;
-    private Label _formSay = null!, _formToast = null!, _formHandTitle = null!, _formGoldNum = null!, _formGoldUses = null!, _formOfferNote = null!;
-    private VBoxContainer _formSquads = null!, _formRelics = null!, _formCardBody = null!, _formCallBox = null!;
+    private Label _formSay = null!, _formToast = null!, _formHandTitle = null!, _formGoldNum = null!, _formGoldUses = null!, _formOfferNote = null!, _formBoardTitle = null!;
+    private VBoxContainer _formRelics = null!, _formCardBody = null!, _formCallBox = null!;
+    private HBoxContainer _formFoeTipRow = null!;
     private ScrollContainer _formRelicBox = null!;
-    private Button _formTabCall = null!, _formTabRelic = null!, _formDefault = null!, _formGo = null!, _formReroll = null!;
-    private readonly List<Button> _formSquadButtons = new();
-    private int _formTab, _formFallen = -1, _formGoldLast, _formFrames;
-    private bool _formMore, _formSpent, _formWasShown, _formPressed, _formDragLive, _formReleaseOnUp;
+    private Button _formTabRelic = null!, _formDefault = null!, _formGo = null!, _formReroll = null!, _formSlot = null!, _formSortButton = null!;
+    private readonly List<int> _formHandMap = new();
+    private int _formTab, _formFallen = -1, _formGoldLast, _formFrames, _formSort, _formPreview = -1, _formHoverSeat = -1;
+    private bool _formSpent, _formWasShown, _formPressed, _formDragLive, _formReleaseOnUp;
     private Vector2 _formPressAt, _formMouseAt;
     private UnitDef? _formPeek;
-    private string _formPeekNote = "", _formSayKey = "";
+    private string _formPeekNote = "", _formSayKey = "", _formFlowKey = "";
     private MeshInstance3D? _ringForm;
     private Vector3 _formCamShift;
+    private Map11State.Node? _formFoeShown;
 
     /// <summary>編成の札が出ているか（検査・遊ぶ口が読む）。</summary>
     internal bool FormShown => _form is { Visible: true };
@@ -59,9 +67,10 @@ public partial class Map11Main
     /// <summary>駒の札の四角（画面の座標・出ていなければ空）。</summary>
     internal Rect2 FormCardRect => _formCard.Visible ? Scaled(_formCard.GetGlobalRect()) : default;
     internal bool FormGoldGlow { get; private set; }
-    internal string FormSayText => _formSay.Visible ? _formSay.Text : "";
+    internal string FormSayText => _formSay.SelfModulate.A > 0 ? _formSay.Text : "";
     internal string FormSayKey => _formSayKey;
     private Rect2 Scaled(Rect2 r) => new(r.Position * _uiScale, r.Size * _uiScale);
+    private static readonly string[] FormSortNames = { "呼んだ順", "☆の順", "名前の順" };
 
     private static readonly Dictionary<string, (string Mark, string Color)> AxisMarks = new(StringComparer.Ordinal)
     {
@@ -91,94 +100,119 @@ public partial class Map11Main
         _formPanel = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Stop };
         _formPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color(0.035f, 0.045f, 0.06f, 0.94f), BorderColor = Color.FromHtml("#4c5a66"), BorderWidthTop = 3,
+            BgColor = new Color(0.035f, 0.045f, 0.06f, 0.95f), BorderColor = Color.FromHtml("#4c5a66"), BorderWidthTop = 3,
             ContentMarginLeft = 16, ContentMarginRight = 16, ContentMarginTop = 8, ContentMarginBottom = 10,
         });
-        _formPanel.AnchorLeft = 0; _formPanel.AnchorRight = 1; _formPanel.AnchorTop = 2f / 3f; _formPanel.AnchorBottom = 1;
+        _formPanel.AnchorLeft = 0; _formPanel.AnchorRight = 1; _formPanel.AnchorTop = 1f - FormShare; _formPanel.AnchorBottom = 1;
         _formPanel.OffsetLeft = _formPanel.OffsetRight = _formPanel.OffsetTop = _formPanel.OffsetBottom = 0;
         _form.AddChild(_formPanel);
 
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 14);
         _formPanel.AddChild(row);
+        Label Head(string text) => UiKit.Text(text, 16, Color.FromHtml("#bea16a"));
 
-        // ---- 隊の切り替え ----
-        _formSquads = new VBoxContainer { CustomMinimumSize = new Vector2(112, 0), Alignment = BoxContainer.AlignmentMode.Center };
-        _formSquads.AddThemeConstantOverride("separation", 6);
-        row.AddChild(_formSquads);
+        // ---- 1 列目: 隊の一覧 ----
+        var squads = new VBoxContainer { CustomMinimumSize = new Vector2(196, 0) };
+        squads.AddThemeConstantOverride("separation", 5);
+        row.AddChild(squads);
+        squads.AddChild(Head("隊の一覧"));
+        _formSquadList = new FormSquadList();
+        squads.AddChild(_formSquadList);
+        _formSquadList.GuiInput += e =>
+        {
+            if (e is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } mb && _formSquadList.RowAt(mb.Position) is >= 0 and var i)
+                Select(_formSquadList.Lines[i].Squad);
+        };
+        _formSlot = UiKit.ActionButton("＋ 隊の枠", UiKit.Muted);
+        _formSlot.CustomMinimumSize = new Vector2(0, 30);
+        _formSlot.AddThemeFontSizeOverride("font_size", 14);
+        _formSlot.FocusMode = Control.FocusModeEnum.None;
+        _formSlot.Pressed += () =>
+        {
+            int price = St.SlotPrice;
+            if (!St.BuySlot()) return;
+            ShowToast($"{St.Squads[St.SquadCap - 1].Label} が使える（金 −{price}）" + (St.FreePicks > 0 ? "／無料で 1 枚選ぶ" : ""), GoldColor, 4.0f);
+            Select(St.SquadCap - 1);
+        };
+        squads.AddChild(_formSlot);
 
-        // ---- 隊の台（ひとこと・5 席） ----
-        var left = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-        left.AddThemeConstantOverride("separation", 4);
+        // ---- 2 列目: 編成（5 席・列の札・矢印）とひとこと ----
+        var left = new VBoxContainer();
+        left.AddThemeConstantOverride("separation", 2);
         row.AddChild(left);
-        _formSay = UiKit.Text("", 15, Colors.White);
-        _formSay.AddThemeStyleboxOverride("normal", Map3DHud.Box(new Color(0.09f, 0.12f, 0.16f, 0.96f), PlayerColor.Darkened(0.1f), 2, 10, 5));
+        var boardHead = new HBoxContainer();
+        boardHead.AddThemeConstantOverride("separation", 10);
+        left.AddChild(boardHead);
+        _formBoardTitle = Head("編成");
+        boardHead.AddChild(_formBoardTitle);
+        _formSay = UiKit.Text("", 14, Colors.White);
+        _formSay.AddThemeStyleboxOverride("normal", Map3DHud.Box(new Color(0.09f, 0.12f, 0.16f, 0.96f), PlayerColor.Darkened(0.1f), 2, 9, 4));
         _formSay.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
-        _formSay.ClipText = false;
-        left.AddChild(_formSay);
+        boardHead.AddChild(_formSay);
         _formBoard = new FormBoard(PlayerColor);
         left.AddChild(_formBoard);
         _formBoard.GuiInput += e => FormInput(e, board: true);
-        _formBoard.MouseExited += () => FormPeek(null, "");
+        _formBoard.MouseExited += () => { FormPeek(null, ""); FormHover(-1); };
 
-        // ---- 手札 ----
+        // ---- 3 列目: 手札（並び替えだけ） ----
         var mid = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         mid.AddThemeConstantOverride("separation", 2);
         row.AddChild(mid);
         var head = new HBoxContainer();
-        head.AddThemeConstantOverride("separation", 12);
+        head.AddThemeConstantOverride("separation", 10);
         mid.AddChild(head);
-        _formHandTitle = UiKit.Text("手札", 15, UiKit.Muted);
+        _formHandTitle = Head("手札");
         head.AddChild(_formHandTitle);
-        _formToast = UiKit.Text("", 15, GoldColor);
+        _formToast = UiKit.Text("", 14, GoldColor);
         _formToast.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _formToast.ClipText = true;
         head.AddChild(_formToast);
+        _formSortButton = UiKit.ActionButton("並び: 呼んだ順", UiKit.Muted);
+        _formSortButton.CustomMinimumSize = new Vector2(0, 24);
+        _formSortButton.AddThemeFontSizeOverride("font_size", 13);
+        _formSortButton.FocusMode = Control.FocusModeEnum.None;
+        _formSortButton.Pressed += () => { _formSort = (_formSort + 1) % FormSortNames.Length; Refresh(); };
+        head.AddChild(_formSortButton);
         _formHand = new FormFaces { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill, MouseDefaultCursorShape = Control.CursorShape.PointingHand };
         mid.AddChild(_formHand);
         _formHand.GuiInput += e => FormInput(e, board: false);
         _formHand.MouseExited += () => FormPeek(null, "");
 
-        // ---- 金の札・呼ぶ ／ レリック・既定の組み方・出撃 ----
-        var right = new VBoxContainer { CustomMinimumSize = new Vector2(404, 0) };
+        // ---- 4 列目: 仲間を呼ぶ（金の札・カード・レリック・既定の組み方・出撃） ----
+        var right = new VBoxContainer { CustomMinimumSize = new Vector2(420, 0) };
         right.AddThemeConstantOverride("separation", 5);
         row.AddChild(right);
-        _formGold = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        _formGold.AddThemeStyleboxOverride("panel", Map3DHud.Box(new Color(0.10f, 0.085f, 0.03f, 0.96f), Color.FromHtml("#f1c96b"), 2, 10, 6));
-        right.AddChild(_formGold);
-        var goldRow = new HBoxContainer();
-        goldRow.AddThemeConstantOverride("separation", 10);
+        var callHead = new HBoxContainer();
+        callHead.AddThemeConstantOverride("separation", 8);
+        right.AddChild(callHead);
+        callHead.AddChild(Head("仲間を呼ぶ"));
+        _formGold = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _formGold.AddThemeStyleboxOverride("panel", Map3DHud.Box(new Color(0.10f, 0.085f, 0.03f, 0.96f), Color.FromHtml("#f1c96b"), 2, 9, 4));
+        callHead.AddChild(_formGold);
+        var goldRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        goldRow.AddThemeConstantOverride("separation", 8);
         _formGold.AddChild(goldRow);
-        _formGoldNum = UiKit.Text("金 0", 24, Color.FromHtml("#ffd874"));
+        _formGoldNum = UiKit.Text("金 0", 20, Color.FromHtml("#ffd874"));
         goldRow.AddChild(_formGoldNum);
         _formGoldUses = UiKit.Text("", 15, UiKit.Ink);
-        _formGoldUses.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _formGoldUses.VerticalAlignment = VerticalAlignment.Center;
         _formGoldUses.SizeFlagsVertical = Control.SizeFlags.Fill;
         goldRow.AddChild(_formGoldUses);
-
-        var tabs = new HBoxContainer();
-        tabs.AddThemeConstantOverride("separation", 6);
-        right.AddChild(tabs);
-        Button Tab(string text, int index)
-        {
-            Button b = UiKit.ActionButton(text, UiKit.Muted);
-            b.CustomMinimumSize = new Vector2(0, 30);
-            b.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-            b.Pressed += () => { _formTab = index; Refresh(); };
-            tabs.AddChild(b);
-            return b;
-        }
-        _formTabCall = Tab("呼ぶ", 0);
-        _formTabRelic = Tab("レリック", 1);
+        _formTabRelic = UiKit.ActionButton("レリック", UiKit.Muted);
+        _formTabRelic.CustomMinimumSize = new Vector2(0, 28);
+        _formTabRelic.AddThemeFontSizeOverride("font_size", 14);
+        _formTabRelic.FocusMode = Control.FocusModeEnum.None;
+        _formTabRelic.Pressed += () => { _formTab = _formTab == 1 ? 0 : 1; Refresh(); };
+        callHead.AddChild(_formTabRelic);
 
         _formCallBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
-        _formCallBox.AddThemeConstantOverride("separation", 2);
+        _formCallBox.AddThemeConstantOverride("separation", 3);
         right.AddChild(_formCallBox);
-        _formOffers = new FormFaces { SizeFlagsVertical = Control.SizeFlags.ExpandFill, MaxFace = 52, MouseDefaultCursorShape = Control.CursorShape.PointingHand };
+        _formOffers = new FormCallCards { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         _formCallBox.AddChild(_formOffers);
         _formOffers.GuiInput += FormOfferInput;
-        _formOffers.MouseExited += () => FormPeek(null, "");
+        _formOffers.MouseExited += () => { FormPeek(null, ""); _formOffers.Hover(-1); };
         var callFoot = new HBoxContainer();
         callFoot.AddThemeConstantOverride("separation", 8);
         _formCallBox.AddChild(callFoot);
@@ -189,6 +223,7 @@ public partial class Map11Main
         _formReroll = UiKit.ActionButton("引き直す", UiKit.Muted);
         _formReroll.CustomMinimumSize = new Vector2(0, 26);
         _formReroll.AddThemeFontSizeOverride("font_size", 13);
+        _formReroll.FocusMode = Control.FocusModeEnum.None;
         _formReroll.Pressed += () =>
         {
             int cost = St.Stage.Gold.Reroll;
@@ -209,30 +244,40 @@ public partial class Map11Main
         right.AddChild(foot);
         _formDefault = UiKit.ActionButton("既定の組み方", UiKit.Muted);
         _formDefault.CustomMinimumSize = new Vector2(150, 44);
+        _formDefault.FocusMode = Control.FocusModeEnum.None;
         _formDefault.Pressed += UseDefaultSquads;
         foot.AddChild(_formDefault);
         _formGo = UiKit.ActionButton("出撃", GoldColor);
         _formGo.CustomMinimumSize = new Vector2(0, 44);
         _formGo.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _formGo.AddThemeFontSizeOverride("font_size", 20);
+        _formGo.FocusMode = Control.FocusModeEnum.None;
         _formGo.Pressed += ToggleReform;
         foot.AddChild(_formGo);
 
         // ---- 駒の札（札の右上・中身の高さだけ上へ伸びる） ----
         _formCard = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Stop, Visible = false };
-        _formCard.AddThemeStyleboxOverride("panel", Map3DHud.Box(new Color(0.045f, 0.055f, 0.075f, 0.95f), Color.FromHtml("#4c5a66"), 2, 12, 10));
-        _formCard.AnchorLeft = _formCard.AnchorRight = 1; _formCard.AnchorTop = _formCard.AnchorBottom = 2f / 3f;
-        _formCard.OffsetLeft = -344; _formCard.OffsetRight = -14; _formCard.OffsetTop = _formCard.OffsetBottom = -10;
+        _formCard.AddThemeStyleboxOverride("panel", Map3DHud.Box(new Color(0.045f, 0.055f, 0.075f, 0.96f), Color.FromHtml("#4c5a66"), 2, 12, 9));
+        _formCard.AnchorLeft = _formCard.AnchorRight = 1; _formCard.AnchorTop = _formCard.AnchorBottom = 1f - FormShare;
+        _formCard.OffsetLeft = -330; _formCard.OffsetRight = -12; _formCard.OffsetTop = _formCard.OffsetBottom = -8;
         _formCard.GrowVertical = Control.GrowDirection.Begin;
         _form.AddChild(_formCard);
         var cardCol = new VBoxContainer();
-        cardCol.AddThemeConstantOverride("separation", 6);
+        cardCol.AddThemeConstantOverride("separation", 5);
         _formCard.AddChild(cardCol);
-        _formArt = new FormPortrait { CustomMinimumSize = new Vector2(306, 214) };
+        _formArt = new FormPortrait { CustomMinimumSize = new Vector2(296, 128), Wide = 3.4f };
         cardCol.AddChild(_formArt);
         _formCardBody = new VBoxContainer();
-        _formCardBody.AddThemeConstantOverride("separation", 5);
+        _formCardBody.AddThemeConstantOverride("separation", 4);
         cardCol.AddChild(_formCardBody);
+
+        // ---- 敵の旗に触れたときの中身（顔と数） ----
+        _formFoeTip = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore, Visible = false };
+        _formFoeTip.AddThemeStyleboxOverride("panel", Map3DHud.Box(new Color(0.07f, 0.04f, 0.04f, 0.95f), EnemyColor.Darkened(0.2f), 2, 9, 6));
+        _form.AddChild(_formFoeTip);
+        _formFoeTipRow = new HBoxContainer();
+        _formFoeTipRow.AddThemeConstantOverride("separation", 4);
+        _formFoeTip.AddChild(_formFoeTipRow);
 
         _formGhost = new UnitFaceIcon { CustomMinimumSize = new Vector2(56, 56), Size = new Vector2(56, 56), Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore, Modulate = new Color(1, 1, 1, 0.85f) };
         _form.AddChild(_formGhost);
@@ -245,6 +290,11 @@ public partial class Map11Main
     private UnitDef? FormHeldDef()
         => _holdBench >= 0 && _holdBench < St.Bench.Count ? St.Bench[_holdBench].Def
          : _holdSlot >= 0 && _holdSquad >= 0 ? St.UnitAt(_holdSquad, _holdSlot)?.Def : null;
+
+    /// <summary>手札の並びの番号 → 手札の中の番号（倒れた駒は 手札の枚数 ＋ k）。</summary>
+    private int FormHandIndex(int shown) => shown >= 0 && shown < _formHandMap.Count ? _formHandMap[shown] : -1;
+    /// <summary>手札の駒の、並びの中の番号（検査と遊ぶ口が押す場所を引く）。</summary>
+    internal int FormHandShown(UnitState u) => _formHandMap.IndexOf(St.Bench.IndexOf(u));
 
     private void FormInput(InputEvent e, bool board)
     {
@@ -265,7 +315,7 @@ public partial class Map11Main
                 }
                 else
                 {
-                    int index = _formHand.IndexAt(mb.Position);
+                    int index = FormHandIndex(_formHand.IndexAt(mb.Position));
                     if (index >= 0 && _holdRelic is null && !_enhancedHold && index == _holdBench) _formReleaseOnUp = true;
                     else if (index >= 0) FormHandDown(index);
                     else if (_holdSlot >= 0) { _formFallen = -1; OnBenchPressed(St.Bench.Count); }   // 手札の空いた所 ＝ 席の駒を下げる
@@ -282,15 +332,29 @@ public partial class Map11Main
         else if (e is InputEventMouseMotion mm)
         {
             if (_formPressed && !_formDragLive && Holding && mm.GlobalPosition.DistanceTo(_formPressAt) > 12) _formDragLive = true;
+            // 席の上: 持っていれば「そこに置いた場合」の矢印・持っていなければ、その駒の矢印を濃く。
+            if (board) FormHover(_formBoard.SlotAt(mm.Position));
+            else if (_formDragLive) FormHover(_formBoard.GetGlobalRect().HasPoint(_formMouseAt) ? _formBoard.SlotAt(_formMouseAt - _formBoard.GlobalPosition) : -1);
             if (_formPressed) return;
             // 触れている駒（何も持っていないときだけ、駒の札に出す）。
             if (board) FormPeek(_formBoard.SlotAt(mm.Position) is >= 0 and var s ? St.UnitAt(_selected, s)?.Def ?? SeatsOf(_selected).GetValueOrDefault(s) : null, "");
             else
             {
-                int i = _formHand.IndexAt(mm.Position);
+                int i = FormHandIndex(_formHand.IndexAt(mm.Position));
                 FormPeek(i < 0 ? null : i < St.Bench.Count ? St.Bench[i].Def : i - St.Bench.Count < St.FallenUnits.Count ? St.FallenUnits[i - St.Bench.Count].Def : null, "");
             }
         }
+    }
+
+    /// <summary>触れている席が替わった（持っていれば置いた場合の矢印・持っていなければその駒の矢印を濃く）。</summary>
+    private void FormHover(int slot)
+    {
+        bool holding = _holdRelic is null && FormHeldDef() is not null;
+        int preview = holding ? slot : -1, hover = holding ? -1 : slot;
+        if (preview == _formPreview && hover == _formHoverSeat) return;
+        _formPreview = preview;
+        _formHoverSeat = hover;
+        if (FormShown) RefreshFormBoard();
     }
 
     /// <summary>席を押した（今の画面の「図の札を押した」と同じ口）。</summary>
@@ -298,6 +362,7 @@ public partial class Map11Main
     {
         _formFallen = -1;
         _formPeek = null;
+        _formPreview = -1;
         OnSquadSlot(slot);
     }
 
@@ -324,9 +389,10 @@ public partial class Map11Main
         }
         else if (_formHand.GetGlobalRect().HasPoint(at) && _holdSlot >= 0)
         {
-            int index = _formHand.IndexAt(at - _formHand.GlobalPosition);
+            int index = FormHandIndex(_formHand.IndexAt(at - _formHand.GlobalPosition));
             OnBenchPressed(index >= 0 && index < St.Bench.Count ? index : St.Bench.Count);
         }
+        _formPreview = -1;
     }
 
     private void FormOfferInput(InputEvent e)
@@ -340,6 +406,7 @@ public partial class Map11Main
         else if (e is InputEventMouseMotion mm)
         {
             int k = _formOffers.IndexAt(mm.Position);
+            _formOffers.Hover(k);
             FormPeek(k >= 0 && k < St.Offers.Count ? St.OfferDef(St.Offers[k]) : null,
                 k >= 0 && k < St.Offers.Count ? (St.FreePicks > 0 ? "押すと呼ぶ（無料）" : $"押すと呼ぶ（金 {St.RecruitPrice}）") : "");
         }
@@ -372,6 +439,8 @@ public partial class Map11Main
     // 引き直す（`Refresh` の最後に 1 度）
     // =================================================================================
 
+    private int FormStarOf(UnitDef d) => St.Stage.Stars.On ? St.StarOf(St.Stage.Stars.BaseOf(d).Id).Star : 0;
+
     private void RefreshForm3D()
     {
         if (_form is null) return;
@@ -385,124 +454,86 @@ public partial class Map11Main
         }
         if (!_formWasShown)
         {
-            _formWasShown = true; _formSpent = false; _formGoldLast = St.Gold; _formFrames = 0; _formFallen = -1; _formMore = false; _formPeek = null;
-            _formPressed = _formDragLive = false;
+            _formWasShown = true; _formSpent = false; _formGoldLast = St.Gold; _formFrames = 0; _formFallen = -1; _formPeek = null;
+            _formPressed = _formDragLive = false; _formPreview = _formHoverSeat = -1; _formFoeShown = null;
         }
         if (St.Gold < _formGoldLast) _formSpent = true;
         _formGoldLast = St.Gold;
         _form.Visible = true;
         if (_formFallen >= St.FallenUnits.Count) _formFallen = -1;
+        if (_holdRelic is not null || FormHeldDef() is null) _formPreview = -1;
 
-        // ---- 隊の切り替え ----
-        foreach (Button b in _formSquadButtons) { _formSquads.RemoveChild(b); b.QueueFree(); }
-        _formSquadButtons.Clear();
-        for (int i = 0; i < St.Squads.Length; i++)
+        // ---- 隊の一覧: 1 隊 1 行・5 体の顔を席の順に（後衛 → 前衛）。空席は空の丸 ----
+        var lines = new List<FormSquadList.Line>();
+        for (int i = 0; i < St.Squads.Length && !St.IsLocked(i); i++)
         {
-            int index = i;
             Map11State.Squad q = St.Squads[i];
-            Button b;
-            if (St.IsLocked(i))
-            {
-                if (!St.Stage.Gold.On || i != St.SquadCap) break;
-                int price = St.SlotPrice;
-                b = UiKit.ActionButton($"＋ 隊の枠\n金 {price}", UiKit.Muted);
-                b.Disabled = !St.CanBuySlot;
-                b.TooltipText = St.Stage.Gold.SlotFreePick ? "隊の枠を開ける（1 枚無料つき）" : "隊の枠を開ける";
-                b.Pressed += () =>
-                {
-                    if (!St.BuySlot()) return;
-                    ShowToast($"{St.Squads[St.SquadCap - 1].Label} が使える（金 −{price}）" + (St.FreePicks > 0 ? "／無料で 1 枚選ぶ" : ""), GoldColor, 4.0f);
-                    Select(St.SquadCap - 1);
-                };
-            }
-            else
-            {
-                int count = q.Lost ? 0 : SeatsOf(i).Count;
-                bool can = St.CanReform(i);
-                b = UiKit.ActionButton($"{q.Label}\n{(q.Lost ? "全滅" : can ? $"{count}／{FormationRules.PlayableSlots.Length}" : "道の上")}", i == _selected ? GoldColor : UiKit.Line);
-                b.Disabled = q.Lost;
-                b.Modulate = i == _selected ? new Color(1.0f, 0.95f, 0.72f) : can ? Colors.White : new Color(0.7f, 0.7f, 0.72f);
-                b.Pressed += () => Select(index);
-            }
-            b.CustomMinimumSize = new Vector2(108, 54);
-            b.AddThemeFontSizeOverride("font_size", 15);
-            b.FocusMode = Control.FocusModeEnum.None;
-            _formSquads.AddChild(b);
-            _formSquadButtons.Add(b);
+            var seats = q.Lost ? new Dictionary<int, UnitDef>() : SeatsOf(i);
+            bool can = St.CanReform(i);
+            var faces = FormSquadList.SeatOrder.Select(slot => seats.GetValueOrDefault(slot)).ToArray();
+            lines.Add(new FormSquadList.Line(i, q.Label, q.Lost ? "全滅" : can ? $"{seats.Count}／{FormationRules.PlayableSlots.Length}" : "道の上", faces, i == _selected, !can, q.Lost));
+        }
+        _formSquadList.Set(lines);
+        bool slotOpen = St.Stage.Gold.On && St.SquadCap < St.Squads.Length;
+        _formSlot.Visible = slotOpen;
+        if (slotOpen)
+        {
+            _formSlot.Text = $"＋ 隊の枠　金 {St.SlotPrice}";
+            _formSlot.Disabled = !St.CanBuySlot;
+            _formSlot.TooltipText = St.Stage.Gold.SlotFreePick ? "隊の枠を開ける（1 枚無料つき）" : "隊の枠を開ける";
         }
 
-        // ---- 隊の台 ----
-        Map11State.Squad s = St.Squads[_selected];
-        bool canReform = St.CanReform(_selected) && !St.Finished;
-        var seatDefs = SeatsOf(_selected);
-        var seats = new List<FormBoard.Seat>();
-        int StarOf(UnitDef d) => St.Stage.Stars.On ? St.StarOf(St.Stage.Stars.BaseOf(d).Id).Star : 0;
-        if (s.Units is { } units)
-            foreach (UnitState u in units.Where(u => !u.Def.Traits.Contains(TraitId.Ephemeral) && u.Slot < FormationRules.PlayableSlotCount).OrderBy(u => u.Slot))
-                seats.Add(new FormBoard.Seat(u.Slot, u.Def, Math.Max(0, u.Hp), Math.Max(1, u.MaxHp), u.IsAlive, StarOf(u.Def), u.Relic is not null));
-        else if (!s.Lost)
-            foreach ((int slot, UnitDef def) in s.Def.F.Occupied())
-                seats.Add(new FormBoard.Seat(slot, def, def.MaxHp, Math.Max(1, def.MaxHp), true, StarOf(def), false));
-        var links = Map11Relations.Of(seatDefs);
-        UnitDef? held = _holdRelic is null ? FormHeldDef() : null;
-        int from = _holdSlot >= 0 && _holdSquad == _selected ? _holdSlot : -1;
-        var hints = held is not null && canReform ? Map11FormHints.All(seatDefs, held, from) : null;
-        _formBoard.Set(seats, links, hints, from, canReform);
+        RefreshFormBoard();
 
-        // ---- 隊のひとこと（先頭の駒が 1 行・仮の文） ----
-        var (sayKey, say) = Map11FormHints.SquadLine(seatDefs);
-        _formSayKey = sayKey;
-        _formSay.Text = say.Length > 0 ? $"{Map11FormHints.ShortName(seatDefs[seatDefs.Keys.Min()].Name)}「{say}」" : "　";
-        _formSay.SelfModulate = say.Length > 0 ? Colors.White : Colors.Transparent;
-
-        // ---- 手札（倒れた駒は暗く・後ろに） ----
+        // ---- 手札（倒れた駒は暗く・後ろに）。並び替えだけ——絞り込みはしない ----
+        UnitDef? picked = _holdRelic is null ? FormHeldDef() : null;
+        bool pickedFromSeat = picked is not null && _holdSlot >= 0;
+        var order = Enumerable.Range(0, St.Bench.Count).ToList();
+        if (_formSort == 1) order = order.OrderByDescending(i => FormStarOf(St.Bench[i].Def)).ThenBy(i => i).ToList();
+        else if (_formSort == 2) order = order.OrderBy(i => St.Bench[i].Def.Name, StringComparer.Ordinal).ThenBy(i => i).ToList();
+        _formHandMap.Clear();
         var cards = new List<FormFaces.Card>();
-        for (int i = 0; i < St.Bench.Count; i++)
+        foreach (int i in order)
         {
             UnitState u = St.Bench[i];
-            cards.Add(new FormFaces.Card(u.Def, Map11FormHints.ShortName(u.Def.Name), "", Colors.White, false, _holdBench == i, StarOf(u.Def), u.Relic is not null, "", Colors.White, false));
+            _formHandMap.Add(i);
+            // 関係のある手札の駒: 席の駒を選んでいるとき、その駒が運ぶものを使う駒・その駒に運んでくる駒の縁が光る（隠しはしない）。
+            cards.Add(new FormFaces.Card(u.Def, Map11FormHints.ShortName(u.Def.Name), false, _holdBench == i, FormStarOf(u.Def), u.Relic is not null, pickedFromSeat && Map11Carry.Related(picked!, u.Def)));
         }
         for (int k = 0; k < St.FallenUnits.Count; k++)
         {
             UnitState f = St.FallenUnits[k];
-            cards.Add(new FormFaces.Card(f.Def, Map11FormHints.ShortName(f.Def.Name), "", Colors.White, true, _formFallen == k, StarOf(f.Def), false, "", Colors.White, false));
+            _formHandMap.Add(St.Bench.Count + k);
+            cards.Add(new FormFaces.Card(f.Def, Map11FormHints.ShortName(f.Def.Name), true, _formFallen == k, FormStarOf(f.Def), false, false));
         }
         _formHand.Set(cards);
         _formHandTitle.Text = $"手札 {St.Bench.Count}" + (St.FallenUnits.Count > 0 ? $"　倒れた {St.FallenUnits.Count}" : "");
+        _formSortButton.Text = $"並び: {FormSortNames[_formSort]}";
 
-        // ---- 金の札と、使いどころの数 ----
+        // ---- 金の札: 「金 n・あと k 回」（呼ぶ・強化のどちらかができる回数） ----
         GoldRule g = St.Stage.Gold;
         _formGold.Visible = g.On;
-        var (callable, enhanceable, revivable) = FormUses();
         _formGoldNum.Text = $"金 {St.Gold}";
-        var uses = new List<string>();
-        if (callable > 0) uses.Add($"呼べる {callable}");
-        if (enhanceable > 0) uses.Add($"強化できる {enhanceable}");
-        if (revivable > 0) uses.Add($"呼び戻せる {revivable}");
-        _formGoldUses.Text = string.Join("・", uses);
+        int times = FormGoldTimes();
+        _formGoldUses.Text = times > 0 ? $"あと {times} 回" : "";
 
-        // ---- 呼ぶ ／ レリック ----
+        // ---- 仲間を呼ぶ: 縦長のカード ／ レリック ----
         bool relicOn = St.Stage.Relic.On;
-        if (!g.On && relicOn) _formTab = 1;
         if (!relicOn) _formTab = 0;
-        _formTabCall.Visible = g.On;
-        _formTabRelic.Visible = relicOn;
+        if (!g.On && relicOn) _formTab = 1;
         int relicCount = St.RelicHand.Count + RelicCatalog.All.Count(info => St.RelicHolder(info.Id) is not null);
-        _formTabCall.Text = St.FreePicks > 0 ? "呼ぶ（無料で 1 枚）" : $"呼ぶ {St.Offers.Count}";
-        _formTabRelic.Text = $"レリック {relicCount}";
-        _formTabCall.Modulate = _formTab == 0 ? new Color(1.0f, 0.95f, 0.72f) : new Color(0.75f, 0.75f, 0.78f);
-        _formTabRelic.Modulate = _formTab == 1 ? new Color(1.0f, 0.95f, 0.72f) : new Color(0.75f, 0.75f, 0.78f);
+        _formTabRelic.Visible = relicOn;
+        _formTabRelic.Text = _formTab == 1 ? "呼ぶ候補へ" : $"レリック {relicCount}";
+        _formTabRelic.Modulate = _holdRelic is not null ? new Color(1.0f, 0.90f, 0.62f) : Colors.White;
         _formCallBox.Visible = _formTab == 0 && g.On;
         _formRelicBox.Visible = _formTab == 1 && relicOn;
-        var offers = new List<FormFaces.Card>();
+        var offers = new List<FormCallCards.Card>();
         for (int k = 0; k < St.Offers.Count; k++)
         {
             UnitDef d = St.Offers[k];
-            bool can = St.CanRecruit(k);
             var (mark, tint) = AxisMarkOf(d);
             string price = St.FreePicks > 0 ? "無料" : $"金 {St.RecruitPrice}";
-            offers.Add(new FormFaces.Card(d, Map11FormHints.ShortName(d.Name), (St.Stackable(d) ? "重ね " : "") + price, can ? Color.FromHtml("#ffd874") : UiKit.Faint,
-                false, false, 0, false, mark, tint, !can));
+            offers.Add(new FormCallCards.Card(d, Map11FormHints.ShortName(d.Name), (St.Stackable(d) ? "重ね " : "") + price, St.CanRecruit(k), mark, tint));
         }
         _formOffers.Set(offers);
         _formReroll.Visible = g.On && g.Reroll > 0;
@@ -519,15 +550,77 @@ public partial class Map11Main
         RefreshFormCard();
     }
 
-    /// <summary>金の使いどころの数（呼べる・強化できる・呼び戻せる）。押せるかどうかは `Map11State` に聞くだけ。</summary>
-    internal (int Call, int Enhance, int Revive) FormUses()
+    /// <summary>
+    /// 編成の列（5 席・矢印・列の札・ひとこと）を引き直す。
+    /// 駒を持って席に触れているあいだは「そこに置いた場合」の並びと矢印（置く駒は薄い顔で出す）。それ以外は今の並びで、矢印は薄く——触れている駒の矢印だけ濃く。
+    /// </summary>
+    private void RefreshFormBoard()
     {
-        if (!St.Stage.Gold.On) return default;
-        int call = Enumerable.Range(0, St.Offers.Count).Count(St.CanRecruit);
-        var mine = St.Squads.Where(q => St.CanReform(q.Index) && q.Units is not null).SelectMany(q => q.Units!).Where(u => u.IsAlive).Concat(St.Bench).Concat(St.FallenUnits);
-        int enhance = St.Stage.Stars.EnhancePrice > 0 ? mine.Count(St.CanEnhance) : 0;
-        int revive = St.Stage.Gold.Revive > 0 ? Enumerable.Range(0, St.FallenUnits.Count).Count(St.CanRevive) : 0;
-        return (call, enhance, revive);
+        Map11State.Squad s = St.Squads[_selected];
+        bool canReform = St.CanReform(_selected) && !St.Finished;
+        var seatDefs = SeatsOf(_selected);
+        UnitDef? held = _holdRelic is null ? FormHeldDef() : null;
+        int from = _holdSlot >= 0 && _holdSquad == _selected ? _holdSlot : -1;
+        bool placing = held is not null && canReform;
+        int preview = placing ? _formPreview : -1;
+        bool heldFromHand = held is not null && _holdBench >= 0;
+
+        // 席の駒（今の並び）。置いた場合を見せているあいだは、席を入れ替えた姿にする。
+        var units = new List<(int Slot, UnitDef Def, int Hp, int Max, bool Alive, bool Relic)>();
+        if (s.Units is { } list)
+            foreach (UnitState u in list.Where(u => !u.Def.Traits.Contains(TraitId.Ephemeral) && u.Slot < FormationRules.PlayableSlotCount).OrderBy(u => u.Slot))
+                units.Add((u.Slot, u.Def, Math.Max(0, u.Hp), Math.Max(1, u.MaxHp), u.IsAlive, u.Relic is not null));
+        else if (!s.Lost)
+            foreach ((int slot, UnitDef def) in s.Def.F.Occupied())
+                units.Add((slot, def, def.MaxHp, Math.Max(1, def.MaxHp), true, false));
+
+        var seats = new List<FormBoard.Seat>();
+        Dictionary<int, UnitDef> shownDefs = seatDefs;
+        if (preview >= 0 && held is not null)
+        {
+            shownDefs = Map11FormHints.After(seatDefs, held, preview, from);
+            foreach (var u in units)
+            {
+                int slot = u.Slot;
+                if (from >= 0 && u.Slot == from) slot = preview;                 // 持っている駒（同じ隊の席から）
+                else if (u.Slot == preview) { if (from < 0) continue; slot = from; }   // 置く先にいた駒: 入れ替えなら元の席へ・手札からなら出ていく
+                seats.Add(new FormBoard.Seat(slot, u.Def, u.Hp, u.Max, u.Alive, FormStarOf(u.Def), u.Relic, Ghost: from >= 0 && u.Slot == from));
+            }
+            if (from < 0) seats.Add(new FormBoard.Seat(preview, held, held.MaxHp, Math.Max(1, held.MaxHp), true, FormStarOf(held), false, Ghost: true));
+        }
+        else
+            foreach (var u in units)
+                seats.Add(new FormBoard.Seat(u.Slot, u.Def, u.Hp, u.Max, u.Alive, FormStarOf(u.Def), u.Relic,
+                    Lit: heldFromHand && u.Alive && Map11Carry.Related(held!, u.Def)));   // 手札の駒を選ぶと、隊の中で関係のある席の駒が光る
+
+        var flows = Map11Carry.Flows(shownDefs);
+        int focus = preview >= 0 ? preview : placing ? -1 : _formHoverSeat;
+        var rowMarks = held is null ? new List<(Row, string)>() : Map11Carry.RowsOf(held).Select(r => (r.Row, r.Word)).ToList();
+        _formBoard.Set(seats.OrderBy(x => x.Slot).ToList(), flows, focus, preview >= 0 ? -1 : from, canReform, placing, rowMarks);
+        // 矢印が替わったら、「活きる」矢印の使う駒の顔を 1 回光らせる。
+        string key = focus + "|" + string.Join(";", flows.Select(Map11FormHints.Key));
+        if (key != _formFlowKey) { _formFlowKey = key; _formBoard.FlashUsers(_clock3d); }
+
+        // ---- 隊の名前と、ひとこと（「活きる」矢印があれば受けて使う側の駒が・無ければ先頭の駒が 1 行・仮の文） ----
+        _formBoardTitle.Text = $"{s.Label} 編成 {seatDefs.Count}／{FormationRules.PlayableSlots.Length}";
+        var (sayKey, speaker, say) = Map11FormHints.SquadLine(shownDefs);
+        _formSayKey = sayKey;
+        _formSay.Text = say.Length > 0 && speaker >= 0 ? $"{Map11FormHints.ShortName(shownDefs[speaker].Name)}「{say}」" : "　";
+        _formSay.SelfModulate = say.Length > 0 ? Colors.White : Colors.Transparent;
+    }
+
+    /// <summary>金で あと何回使えるか（呼ぶ・強化のどちらかができる回数 ＝ 無料の枚数 ＋ 金 ÷ いちばん安い使い道）。押せるかどうかは `Map11State` に聞くだけ。</summary>
+    internal int FormGoldTimes()
+    {
+        if (!St.Stage.Gold.On || !St.CanTrade) return 0;
+        var prices = new List<int>();
+        if (St.Offers.Count > 0 && St.RecruitPrice > 0) prices.Add(St.RecruitPrice);
+        if (St.Stage.Stars.EnhancePrice > 0)
+        {
+            var mine = St.Squads.Where(q => St.CanReform(q.Index) && q.Units is not null).SelectMany(q => q.Units!).Where(u => u.IsAlive).Concat(St.Bench).Concat(St.FallenUnits);
+            if (mine.Any(u => St.EnhanceBlock(u) is null or "金が足りない")) prices.Add(St.EnhancePrice);
+        }
+        return (St.Offers.Count > 0 ? St.FreePicks : 0) + (prices.Count > 0 ? St.Gold / prices.Min() : 0);
     }
 
     /// <summary>呼ぶ駒の下の 1 行: 触れている駒が「流れ着いた者」ならその見出し・そうでなければ呼べる駒の残り。</summary>
@@ -585,7 +678,7 @@ public partial class Map11Main
     }
 
     // =================================================================================
-    // 駒の札
+    // 駒の札（触れると一時表示・押すと固定）
     // =================================================================================
 
     private enum FormCardKind { None, Hand, Seat, Fallen, Peek }
@@ -594,7 +687,25 @@ public partial class Map11Main
     internal UnitDef? FormCardUnit { get; private set; }
     internal string FormCardMinus { get; private set; } = "";
     internal string FormCardPlus { get; private set; } = "";
+    internal string FormCardStats { get; private set; } = "";
+    internal string FormCardEnhance { get; private set; } = "";
+    internal bool FormCardPinned { get; private set; }
     internal Button? FormEnhanceButton { get; private set; }
+
+    /// <summary>強化すると何が変わるか（今 → 強化後の数値・☆が上がらない 1 枚なら、次の☆の数値と残りの枚数）。数値は `StarRule` から引くだけ。</summary>
+    private string FormEnhanceLine(UnitDef def)
+    {
+        StarRule rule = St.Stage.Stars;
+        if (!rule.On || rule.EnhancePrice <= 0) return "";
+        UnitDef b = rule.BaseOf(def);
+        StarState now = St.StarOf(b.Id);
+        if (now.Star >= rule.Max) return $"☆{rule.Max}（これ以上は強化できない）";
+        StarState after = rule.Add(now);
+        UnitDef cur = rule.Def(def, now.Star), next = rule.Def(def, now.Star + 1);
+        string nums = $"HP {cur.MaxHp}→{next.MaxHp}　攻 {cur.Attack}→{next.Attack}" + (next.Speed != cur.Speed ? $"　速 {cur.Speed}→{next.Speed}" : "");
+        return after.Star > now.Star ? $"強化で ☆{now.Star}→☆{after.Star}　{nums}"
+            : $"強化 あと {rule.NeedAt(now.Star) - now.Pips} 回で ☆{now.Star + 1}　{nums}";
+    }
 
     private void RefreshFormCard()
     {
@@ -608,7 +719,8 @@ public partial class Map11Main
         def ??= unit?.Def;
         FormCardUnit = def;
         FormEnhanceButton = null;
-        FormCardMinus = FormCardPlus = "";
+        FormCardMinus = FormCardPlus = FormCardStats = FormCardEnhance = "";
+        FormCardPinned = unit is not null;
         foreach (Node child in _formCardBody.GetChildren()) { _formCardBody.RemoveChild(child); child.QueueFree(); }
         if (def is null || kind == FormCardKind.None) { _formCard.Visible = false; return; }
         _formCard.Visible = true;
@@ -617,104 +729,97 @@ public partial class Map11Main
 
         // 名前（二つ名つき）と☆
         var nameRow = new HBoxContainer();
-        nameRow.AddThemeConstantOverride("separation", 10);
-        Label name = UiKit.Text(def.Name, def.Name.Length > 9 ? 18 : 21, Colors.White);
+        nameRow.AddThemeConstantOverride("separation", 8);
+        Label name = UiKit.Text(def.Name, def.Name.Length > 9 ? 17 : 20, Colors.White);
         name.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         name.ClipText = true;
         nameRow.AddChild(name);
         string star = unit is not null ? St.StarText(unit.Def) : St.Stage.Stars.On ? "☆1" : "";
-        if (star.Length > 0) nameRow.AddChild(UiKit.Text(star, 17, Color.FromHtml("#ffd874")));
+        if (star.Length > 0) nameRow.AddChild(UiKit.Text(star, 15, Color.FromHtml("#ffd874")));
         _formCardBody.AddChild(nameRow);
 
-        // マイナス（赤）とプラス（青）を 1 行ずつ（全角 20 字まで）。
-        FormCardMinus = Map11FormHints.Short20(def.MinusText);
-        FormCardPlus = Map11FormHints.Short20(def.PlusText);
-        if (FormCardMinus.Length > 0) _formCardBody.AddChild(UiKit.Text("－ " + FormCardMinus, 14, Color.FromHtml("#ff8f84")));
-        if (FormCardPlus.Length > 0) _formCardBody.AddChild(UiKit.Text("＋ " + FormCardPlus, 14, Color.FromHtml("#8cc8ff")));
-        if (unit?.Relic is TraitId has) _formCardBody.AddChild(UiKit.Text("◆ " + RelicCatalog.Info(has).Name, 14, Color.FromHtml("#ffd24a")));
-        if (kind == FormCardKind.Peek && _formPeekNote.Length > 0) _formCardBody.AddChild(UiKit.Text(_formPeekNote, 14, GoldColor));
+        // HP ／ 攻撃 ／ 速さ
+        FormCardStats = $"HP {(unit is not null ? $"{Math.Max(0, unit.Hp)}／{unit.MaxHp}" : def.MaxHp.ToString())}　攻撃 {def.Attack}　速さ {def.Speed}";
+        _formCardBody.AddChild(UiKit.Text(FormCardStats, 14, UiKit.Ink));
 
-        // ボタン（選んだ駒だけ）
-        if (unit is not null && _reform)
-        {
-            var buttons = new HBoxContainer();
-            buttons.AddThemeConstantOverride("separation", 6);
-            Button Add(string text, Color accent, Action act, string? why = null)
-            {
-                Button b = UiKit.ActionButton(text, accent);
-                b.CustomMinimumSize = new Vector2(0, 38);
-                b.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-                b.AddThemeFontSizeOverride("font_size", 15);
-                b.ClipText = true;
-                b.Disabled = why is not null;
-                b.TooltipText = why ?? "";
-                b.FocusMode = Control.FocusModeEnum.None;
-                b.Pressed += act;
-                buttons.AddChild(b);
-                return b;
-            }
-            UnitState target = unit;
-            if (St.Stage.Stars.EnhancePrice > 0 && St.StarOf(target.Def.Id).Star < St.Stage.Stars.Max)
-                FormEnhanceButton = Add($"強化（金 {St.EnhancePrice}）", GoldColor, () => PressEnhance(target), St.EnhanceBlock(target));
-            if (kind == FormCardKind.Hand && St.Stage.Gold.On)
-            {
-                int index = _holdBench, price = St.SellPrice(target);
-                Add($"売る ＋{price}", UiKit.Muted, () =>
-                {
-                    string sold = target.Def.Name;
-                    if (!St.Sell(index)) return;
-                    ShowToast($"{sold} を手放した（金 ＋{price}）", GoldColor, 3.0f);
-                    ClearHold();
-                    Refresh();
-                }, St.CanSell(index) ? null : "いまは売れない");
-            }
-            if (kind == FormCardKind.Seat && St.CanReform(_holdSquad) && !St.BenchClosed)
-                Add("手札へ下げる", UiKit.Muted, () => OnBenchPressed(St.Bench.Count));
-            if (kind == FormCardKind.Fallen)
-            {
-                int index = _formFallen;
-                Add($"呼び戻す（金 {St.Stage.Gold.Revive}）", UiKit.Hurt, () =>
-                {
-                    if (!St.Revive(index)) return;
-                    ShowToast($"{target.Def.Name} を呼び戻した（金 −{St.Stage.Gold.Revive}）", GoldColor, 3.0f);
-                    _formFallen = -1;
-                    Refresh();
-                }, St.CanRevive(index) ? null : St.AliveAnywhere(target.Def) ? "同じ駒が生きている" : "金が足りない");
-            }
-            if (target.Relic is TraitId cur && St.CanEquip(target))
-                Add("◆ 外す", UiKit.Muted, () => { if (St.UnequipRelic(target)) { ShowToast($"「{RelicCatalog.Info(cur).Name}」を外した", UiKit.Muted, 2.5f); Refresh(); } });
-            if (buttons.GetChildCount() > 0) _formCardBody.AddChild(buttons); else buttons.QueueFree();
-        }
-
-        // 詳しい文は折りたたみ（選んだ駒だけ・触れているだけの駒には出さない）。
-        if (kind == FormCardKind.Peek) return;
-        Button more = UiKit.ActionButton(_formMore ? "たたむ" : "くわしく", UiKit.Faint);
-        more.CustomMinimumSize = new Vector2(0, 26);
-        more.AddThemeFontSizeOverride("font_size", 13);
-        more.FocusMode = Control.FocusModeEnum.None;
-        more.Pressed += () => { _formMore = !_formMore; RefreshFormCard(); };
-        _formCardBody.AddChild(more);
-        if (!_formMore) return;
-        var detail = new VBoxContainer();
-        detail.AddThemeConstantOverride("separation", 4);
+        // マイナス（赤）とプラス（青）は切らずに全文（長ければ札の中で送る）。
+        FormCardMinus = def.MinusText;
+        FormCardPlus = def.PlusText;
+        var texts = new VBoxContainer();
+        texts.AddThemeConstantOverride("separation", 5);
         void Wrapped(string text, Color color)
         {
             Label l = UiKit.Text(text, 12, color);
             l.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-            l.CustomMinimumSize = new Vector2(300, 0);
-            detail.AddChild(l);
+            l.CustomMinimumSize = new Vector2(284, 0);
+            texts.AddChild(l);
         }
-        UnitDef shown = unit?.Def ?? def;
-        Wrapped($"HP {(unit is not null ? $"{unit.Hp}/{unit.MaxHp}" : shown.MaxHp.ToString())}　攻 {shown.Attack}　速 {shown.Speed}", UiKit.Muted);
-        if (def.MinusText.Length > 0) Wrapped("－ " + def.MinusText, Color.FromHtml("#ff8f84"));
-        if (def.PlusText.Length > 0) Wrapped("＋ " + def.PlusText, Color.FromHtml("#8cc8ff"));
-        var scroll = new ScrollContainer { CustomMinimumSize = new Vector2(306, 150), HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
-        scroll.AddChild(detail);
+        if (def.MinusText.Length > 0) Wrapped("－ " + def.MinusText, Color.FromHtml("#ff9d93"));
+        if (def.PlusText.Length > 0) Wrapped("＋ " + def.PlusText, Color.FromHtml("#9cd0ff"));
+        if (unit?.Relic is TraitId has) Wrapped("◆ " + RelicLine(has), Color.FromHtml("#ffd24a"));
+        int need = (def.MinusText.Length + def.PlusText.Length) / 23 * 17 + 40;
+        var scroll = new ScrollContainer { CustomMinimumSize = new Vector2(296, Math.Clamp(need, 60, 150)), HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+        scroll.AddChild(texts);
         _formCardBody.AddChild(scroll);
+
+        // 強化すると何が変わるか（今 → 強化後）。
+        FormCardEnhance = kind == FormCardKind.Peek && unit is null && _formPeekNote.Length > 0 ? "" : FormEnhanceLine(def);
+        if (FormCardEnhance.Length > 0) _formCardBody.AddChild(UiKit.Text(FormCardEnhance, 13, Color.FromHtml("#ffd874")));
+        if (kind == FormCardKind.Peek && _formPeekNote.Length > 0) _formCardBody.AddChild(UiKit.Text(_formPeekNote, 14, GoldColor));
+
+        // ボタン（押して固定した駒だけ）
+        if (unit is null || !_reform) return;
+        var buttons = new HBoxContainer();
+        buttons.AddThemeConstantOverride("separation", 6);
+        Button Add(string text, Color accent, Action act, string? why = null)
+        {
+            Button b = UiKit.ActionButton(text, accent);
+            b.CustomMinimumSize = new Vector2(0, 36);
+            b.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            b.AddThemeFontSizeOverride("font_size", 15);
+            b.ClipText = true;
+            b.Disabled = why is not null;
+            b.TooltipText = why ?? "";
+            b.FocusMode = Control.FocusModeEnum.None;
+            b.Pressed += act;
+            buttons.AddChild(b);
+            return b;
+        }
+        UnitState target = unit;
+        if (St.Stage.Stars.EnhancePrice > 0 && St.StarOf(target.Def.Id).Star < St.Stage.Stars.Max)
+            FormEnhanceButton = Add($"強化 金 {St.EnhancePrice}", GoldColor, () => PressEnhance(target), St.EnhanceBlock(target));
+        if (kind == FormCardKind.Hand && St.Stage.Gold.On)
+        {
+            int index = _holdBench, price = St.SellPrice(target);
+            Add($"売る ＋{price}", UiKit.Muted, () =>
+            {
+                string sold = target.Def.Name;
+                if (!St.Sell(index)) return;
+                ShowToast($"{sold} を手放した（金 ＋{price}）", GoldColor, 3.0f);
+                ClearHold();
+                Refresh();
+            }, St.CanSell(index) ? null : "いまは売れない");
+        }
+        if (kind == FormCardKind.Seat && St.CanReform(_holdSquad) && !St.BenchClosed)
+            Add("下げる", UiKit.Muted, () => OnBenchPressed(St.Bench.Count));
+        if (kind == FormCardKind.Fallen)
+        {
+            int index = _formFallen;
+            Add($"呼び戻す 金 {St.Stage.Gold.Revive}", UiKit.Hurt, () =>
+            {
+                if (!St.Revive(index)) return;
+                ShowToast($"{target.Def.Name} を呼び戻した（金 −{St.Stage.Gold.Revive}）", GoldColor, 3.0f);
+                _formFallen = -1;
+                Refresh();
+            }, St.CanRevive(index) ? null : St.AliveAnywhere(target.Def) ? "同じ駒が生きている" : "金が足りない");
+        }
+        if (target.Relic is TraitId cur && St.CanEquip(target))
+            Add("◆ 外す", UiKit.Muted, () => { if (St.UnequipRelic(target)) { ShowToast($"「{RelicCatalog.Info(cur).Name}」を外した", UiKit.Muted, 2.5f); Refresh(); } });
+        if (buttons.GetChildCount() > 0) _formCardBody.AddChild(buttons); else buttons.QueueFree();
     }
 
     // =================================================================================
-    // 毎フレーム（光の脈・出来事の 1 行・金の札の光・盤の上の輪）
+    // 毎フレーム（光の脈・出来事の 1 行・金の札の光・盤の上の輪・敵の旗の中身）
     // =================================================================================
 
     private void ProcessForm3D(float delta)
@@ -723,7 +828,7 @@ public partial class Map11Main
         bool shown = _form.Visible && _reform && Form3DOn;
         bool ring = shown && _map3d is not null && !CoverShown && _selected >= 0 && _selected < St.Squads.Length && !St.Squads[_selected].Lost && !St.IsLocked(_selected);
         if (_ringForm is not null) _ringForm.Visible = ring;
-        if (!shown) { _formGhost.Visible = false; FormGoldGlow = false; return; }
+        if (!shown) { _formGhost.Visible = false; _formFoeTip.Visible = false; FormGoldGlow = false; return; }
 
         _formBoard.Beat(_clock3d);
         string toast = _toastClock > 0 ? ShortToast(_toast.Text) : "";
@@ -734,8 +839,7 @@ public partial class Map11Main
         }
 
         // 金の札: 金が 8 以上あり、使いどころがあるのに、この札を開いてから 1 つも使っていなければ光る。
-        var (call, enhance, revive) = FormUses();
-        FormGoldGlow = St.Stage.Gold.On && St.Gold >= 8 && !_formSpent && call + enhance + revive > 0;
+        FormGoldGlow = St.Stage.Gold.On && St.Gold >= 8 && !_formSpent && FormGoldTimes() > 0;
         float beat = 0.5f + 0.5f * Mathf.Sin(_clock3d * 6f);
         _formGold.SelfModulate = FormGoldGlow ? new Color(1.25f + 0.75f * beat, 1.2f + 0.6f * beat, 1.0f + 0.3f * beat) : Colors.White;
         _formGoldNum.SelfModulate = FormGoldGlow ? new Color(1f + 0.35f * beat, 1f + 0.35f * beat, 1f + 0.2f * beat) : Colors.White;
@@ -749,17 +853,19 @@ public partial class Map11Main
             _formGhost.Position = _formMouseAt - _form.GlobalPosition - new Vector2(28, 28);
         }
 
-        // ---- 視点: 札が下 1／3 を使うので、見ていた所を画面の上 2／3 の真ん中へ寄せる（開いて 3 フレーム目に 1 度・閉じたら戻す）。 ----
+        // ---- 視点: 札が下 40% を使うので、見ていた所を画面の上 60% の真ん中へ寄せる（開いて 3 フレーム目に 1 度・閉じたら戻す）。 ----
         if (++_formFrames == 3 && _cam3d is not null && _formCamShift == Vector3.Zero)
         {
             Vector3 focus = _cam3d.Focus;
             float perUnit = _camera.UnprojectPosition(focus + Vector3.Back).Y - _camera.UnprojectPosition(focus).Y;
             if (Mathf.Abs(perUnit) > 0.5f)
             {
-                _cam3d.FocusOn(focus + Vector3.Back * (GetViewport().GetVisibleRect().Size.Y / 6f / perUnit), snap: true);
+                _cam3d.FocusOn(focus + Vector3.Back * (GetViewport().GetVisibleRect().Size.Y * FormShare / 2f / perUnit), snap: true);
                 _formCamShift = _cam3d.Focus - focus;   // 動ける範囲で止まった分だけ覚える
             }
         }
+
+        ProcessFormFoeTip();
 
         // ---- 盤の上: いま組んでいる隊の足元に青い輪。 ----
         if (!ring) return;
@@ -770,15 +876,55 @@ public partial class Map11Main
         _ringForm.Scale = new Vector3(pulse, 1, pulse);
     }
 
+    /// <summary>検査が「触れている」ことにする敵（本物のマウスが無い検査のため・見た目だけ）。</summary>
+    internal Map11State.Node? FormFoeHover;
+    /// <summary>敵の旗の中身が出ているか・何体出ているか（検査が読む）。</summary>
+    internal int FormFoeTipCount => _formFoeTip.Visible ? _formFoeTipRow.GetChildren().OfType<UnitFaceIcon>().Count() : 0;
+
+    /// <summary>編成のあいだ、敵の旗に触れると中身（顔と数）を出す。盤は読むだけ。</summary>
+    private void ProcessFormFoeTip()
+    {
+        Map11State.Node? over = FormFoeHover;
+        Vector2 mouse = GetViewport().GetMousePosition();
+        Rect2 box = default;
+        if (!CoverShown && !FormRect.HasPoint(mouse) && !FormCardRect.HasPoint(mouse) || over is not null)
+            foreach (var pick in _mapPicks)
+            {
+                if (pick.Foe is not { Cleared: false } foe || !_pieces3d.TryGetValue(pick.Marker, out Map3DPiece? piece) || !piece.Shown) continue;
+                Rect2 r = piece.ScreenRect(_camera);
+                if (over is not null ? ReferenceEquals(over, foe) : r.Grow(10).HasPoint(mouse)) { over = foe; box = r; break; }
+            }
+        if (over is null || box.Size == Vector2.Zero) { _formFoeTip.Visible = false; _formFoeShown = null; return; }
+        if (!ReferenceEquals(_formFoeShown, over))
+        {
+            _formFoeShown = over;
+            foreach (Node child in _formFoeTipRow.GetChildren()) { _formFoeTipRow.RemoveChild(child); child.QueueFree(); }
+            var alive = St.PeekFoe(over).Where(u => u.IsAlive).OrderBy(u => u.Slot).ToList();
+            _formFoeTipRow.AddChild(UiKit.Text(over.IsHero ? "勇者" : over.Def.Name, 15, Color.FromHtml("#ffb3a6")));
+            foreach (var g in alive.GroupBy(u => u.Def.Id))
+            {
+                var face = new UnitFaceIcon { CustomMinimumSize = new Vector2(38, 38), MouseFilter = Control.MouseFilterEnum.Ignore };
+                face.SetUnit(g.First().Def, enemy: true);
+                _formFoeTipRow.AddChild(face);
+                if (g.Count() > 1) _formFoeTipRow.AddChild(UiKit.Text($"×{g.Count()}", 15, UiKit.Ink));
+            }
+        }
+        _formFoeTip.Visible = true;
+        _formFoeTip.ResetSize();
+        Vector2 size = _formFoeTip.Size, view = UiViewSize;
+        Vector2 at = new((box.GetCenter().X / _uiScale) - size.X / 2, box.End.Y / _uiScale + 6);
+        _formFoeTip.Position = new Vector2(Mathf.Clamp(at.X, 6, view.X - size.X - 6), Mathf.Clamp(at.Y, 6, view.Y * (1f - FormShare) - size.Y - 6));
+    }
+
     /// <summary>札の部品の四角（画面の座標・検査が重なりと収まりを見る）。</summary>
     internal List<(string Name, Rect2 Rect)> FormParts()
     {
         var parts = new List<(string, Rect2)>
         {
-            ("隊の切り替え", Scaled(_formSquads.GetGlobalRect())), ("隊の台", Scaled(_formBoard.GetGlobalRect())), ("手札", Scaled(_formHand.GetGlobalRect())),
+            ("隊の一覧", Scaled(_formSquadList.GetGlobalRect())), ("編成", Scaled(_formBoard.GetGlobalRect())), ("手札", Scaled(_formHand.GetGlobalRect())),
         };
         if (_formGold.Visible) parts.Add(("金の札", Scaled(_formGold.GetGlobalRect())));
-        if (_formCallBox.Visible) parts.Add(("呼ぶ", Scaled(_formCallBox.GetGlobalRect())));
+        if (_formCallBox.Visible) parts.Add(("呼ぶカード", Scaled(_formOffers.GetGlobalRect())));
         if (_formRelicBox.Visible) parts.Add(("レリック", Scaled(_formRelicBox.GetGlobalRect())));
         parts.Add(("出撃", Scaled(_formGo.GetGlobalRect())));
         return parts;

@@ -5,34 +5,49 @@ using System.Collections.Generic;
 using System.Linq;
 
 // =====================================================================================
-// 編成の札の部品（第483期）。**描くだけ・押された場所を答えるだけ**——判定は 1 つも持たない。
-//   FormBoard   隊の 5 席の台（戦闘・会戦の台と同じ並び: 味方は左・前列が右側）。駒を持っているあいだ、席が 得 ＝ 緑 ／ 損 ＝ 赤 ／ 両方 ＝ 金 に光る
-//   FormFaces   顔の丸と名前の並び（手札・呼べる駒）。枚数に合わせて顔を小さくして収める
-//   FormPortrait 駒の札の立ち絵（顔の位置で切り出す）
+// 編成の札の部品（第483期 → 第484期に作り替えた）。**描くだけ・押された場所を答えるだけ**——判定は 1 つも持たない。
+//   FormBoard      隊の 5 席の台（戦闘・会戦の台と同じ並び: 味方は左・前列が右側）。関係は矢印で出す（誰から誰へ・語・線の形で種類・「活きる」の印）。
+//                  席を赤・緑で塗らない——駒を持ったとき、置ける席は同じ淡い色で光るだけ
+//   FormFaces      顔の丸と名前の並び（手札）。枚数に合わせて顔を小さくして収める。関係のある駒は縁が光る
+//   FormSquadList  隊の一覧（1 隊 1 行・5 体の顔を席の順に・空席は空の丸）
+//   FormCallCards  仲間を呼ぶ候補の縦長のカード（立ち絵の上半身・名前・軸の印・値段）
+//   FormPortrait   立ち絵（顔の位置で切り出す）
 // =====================================================================================
 
-/// <summary>隊の 5 席の台。席に顔・HP の棒・☆・レリックの印。隣どうしの関係の線（会戦の台と同じ色）。持っているあいだは席の光と、元になる線の語。</summary>
+/// <summary>隊の 5 席の台。席に顔・HP の棒・☆・レリックの印。関係は矢印。</summary>
 public partial class FormBoard : Control
 {
-    public readonly record struct Seat(int Slot, UnitDef Def, int Hp, int Max, bool Alive, int Star, bool Relic);
+    public readonly record struct Seat(int Slot, UnitDef Def, int Hp, int Max, bool Alive, int Star, bool Relic, bool Ghost = false, bool Lit = false);
 
-    internal const float Face = 62, StepX = 104, StepY = 74;
+    internal const float Face = 62, StepX = 160, StepY = 94, Top = 18;
     private static readonly (int Col, int Row)[] Grid = { (0, 0), (0, 2), (1, 1), (2, 0), (2, 2) };
+    /// <summary>矢印の墨（種類は線の形で分ける——色では分けない）。</summary>
+    internal static readonly Color Ink = Color.FromHtml("#e4ded2");
+    /// <summary>「活きる」の印（上向きの三角）と、使う駒の顔が光る色。</summary>
+    internal static readonly Color AliveColor = Color.FromHtml("#f1c96b");
+    /// <summary>駒を持ったとき、置ける席が光る色（どの席も同じ）。</summary>
+    internal static readonly Color PlaceColor = Color.FromHtml("#9fd8ea");
 
     private readonly Color _tint;
     private List<Seat> _seats = new();
-    private List<Map11Relations.Link> _links = new();
-    private Dictionary<int, Map11FormHints.Hint>? _hints;
-    private int _held = -1;
-    private bool _open;
-    private float _beat;
+    private List<Map11Carry.Flow> _flows = new();
+    private int _focus = -1, _held = -1;
+    private bool _open, _placing, _labelsAll;
+    private float _beat, _flashAt = -10;
+    private HashSet<int> _flash = new();
+    private List<(Row Row, string Word)> _rowMarks = new();
     private readonly List<UnitFaceIcon> _faces = new();
     private readonly Control _over = new() { MouseFilter = MouseFilterEnum.Ignore };
+    private readonly List<(string Text, Rect2 Rect)> _labels = new();
+    private readonly List<Arrow> _arrows = new();
+
+    /// <summary>描いた矢印 1 本（同じ向き・同じ種類の線はまとめる）。検査が読む。</summary>
+    internal readonly record struct Arrow(int From, int To, Map11Carry.Kind Kind, string Text, bool Bold, bool Alive, bool Conditional);
 
     public FormBoard(Color tint)
     {
         _tint = tint;
-        CustomMinimumSize = new Vector2(StepX * 2 + Face + 34, StepY * 2 + Face + 40);
+        CustomMinimumSize = new Vector2(StepX * 2 + Face + 34, Top + StepY * 2 + Face + 40);
         SizeFlagsVertical = SizeFlags.ShrinkCenter;
         MouseFilter = MouseFilterEnum.Stop;
         MouseDefaultCursorShape = CursorShape.PointingHand;
@@ -41,16 +56,21 @@ public partial class FormBoard : Control
         AddChild(_over);
     }
 
-    internal int LinkCount => _links.Count;
-    internal IReadOnlyList<Map11Relations.Link> Links => _links;
-    internal IReadOnlyDictionary<int, Map11FormHints.Hint>? Hints => _hints;
-    /// <summary>光の色は関係の線の色と同じ出どころ（`SeatLinks.ColorOf`）。</summary>
-    internal static Color ColorOf(Map11Relations.LinkSign sign) => SeatLinks.ColorOf(sign);
+    internal IReadOnlyList<Map11Carry.Flow> Flows => _flows;
+    internal IReadOnlyList<Arrow> Arrows => _arrows;
+    internal int Focus => _focus;
+    internal bool Placing => _placing;
+    /// <summary>このフレームに描いた矢印の語の四角（この部品の中の座標・検査が席と顔との重なりを見る）。</summary>
+    internal IReadOnlyList<(string Text, Rect2 Rect)> Labels => _labels;
+    internal IReadOnlyList<(Row Row, string Word)> RowMarks => _rowMarks;
+    internal bool Flashing(int slot) => _flash.Contains(slot);
+    /// <summary>席の床の色（検査が「赤・緑で塗っていない」を見る）: 置ける席の光は 1 色だけ。</summary>
+    internal static Color[] SeatFills => new[] { PlaceColor };
 
     internal Vector2 Centre(int slot)
     {
         var (col, row) = Grid[Math.Clamp(slot, 0, Grid.Length - 1)];
-        return new Vector2(Size.X - 17 - Face / 2 - col * StepX, 12 + Face / 2 + row * StepY);
+        return new Vector2(Size.X - 17 - Face / 2 - col * StepX, Top + 12 + Face / 2 + row * StepY);
     }
 
     /// <summary>席の床の四角（この部品の中の座標）。</summary>
@@ -71,10 +91,13 @@ public partial class FormBoard : Control
     /// <summary>席の画面の四角（層の座標・検査と遊ぶ口が押す場所）。</summary>
     internal Rect2 SeatRect(int slot) { Rect2 t = Tile(slot); return new Rect2(GlobalPosition + t.Position, t.Size); }
 
-    /// <summary>中身を入れる。<paramref name="hints"/> が null でなければ駒を持っている（席が光る）。<paramref name="held"/> は持っている駒の席（この隊の中から持ったとき）。</summary>
-    internal void Set(List<Seat> seats, List<Map11Relations.Link> links, Dictionary<int, Map11FormHints.Hint>? hints, int held, bool open)
+    /// <summary>
+    /// 中身を入れる。<paramref name="flows"/> は出す矢印（置いた後の並びのもの）・<paramref name="focus"/> はその席に触れる矢印だけを濃くする席（−1 ＝ 全部薄い）。
+    /// <paramref name="placing"/> は駒を持っている（置ける席が同じ淡い色で光る）・<paramref name="held"/> は持っている駒の元の席。
+    /// </summary>
+    internal void Set(List<Seat> seats, List<Map11Carry.Flow> flows, int focus, int held, bool open, bool placing, List<(Row, string)> rowMarks, bool labelsAll = false)
     {
-        _seats = seats; _links = links; _hints = hints; _held = held; _open = open;
+        _seats = seats; _flows = flows; _focus = focus; _held = held; _open = open; _placing = placing; _rowMarks = rowMarks; _labelsAll = labelsAll;
         foreach (UnitFaceIcon f in _faces) { RemoveChild(f); f.QueueFree(); }
         _faces.Clear();
         foreach (Seat s in seats)
@@ -82,21 +105,31 @@ public partial class FormBoard : Control
             var face = new UnitFaceIcon { CustomMinimumSize = new Vector2(Face, Face), Size = new Vector2(Face, Face), MouseFilter = MouseFilterEnum.Ignore };
             face.SetUnit(s.Def);
             face.TooltipText = "";
-            face.Modulate = !s.Alive ? new Color(0.28f, 0.28f, 0.30f) : s.Slot == held ? new Color(1f, 1f, 1f, 0.55f) : Colors.White;
+            face.Modulate = !s.Alive ? new Color(0.28f, 0.28f, 0.30f) : s.Ghost ? new Color(1f, 1f, 1f, 0.62f) : s.Slot == held ? new Color(1f, 1f, 1f, 0.55f) : Colors.White;
             AddChild(face);
             _faces.Add(face);
         }
         MoveChild(_over, -1);
         Place();
+        Rebuild();
         QueueRedraw();
         _over.QueueRedraw();
     }
 
-    /// <summary>光の脈（毎フレーム・持っているあいだだけ描き直す）。</summary>
+    /// <summary>「活きる」矢印の、使う駒の顔を 1 回光らせる（矢印が替わったときに呼ぶ）。</summary>
+    internal void FlashUsers(float clock)
+    {
+        _flash = _flows.Where(f => f.Alive && (_focus < 0 || f.From == _focus || f.To == _focus)).SelectMany(f => f.UsedBy).ToHashSet();
+        _flashAt = clock;
+        _over.QueueRedraw();
+    }
+
+    /// <summary>毎フレーム: 置ける席の光の脈と、顔の光の消え方。</summary>
     internal void Beat(float clock)
     {
-        if (_hints is null) return;
+        bool live = _placing || clock - _flashAt < 1.0f;
         _beat = clock;
+        if (!live) return;
         QueueRedraw();
         _over.QueueRedraw();
     }
@@ -109,94 +142,143 @@ public partial class FormBoard : Control
 
     public override void _Notification(int what)
     {
-        if (what == NotificationResized) { Place(); QueueRedraw(); _over.QueueRedraw(); }
+        if (what == NotificationResized) { Place(); Rebuild(); QueueRedraw(); _over.QueueRedraw(); }
+    }
+
+    /// <summary>矢印をまとめ直す: 同じ向き・同じ種類の線は 1 本に（語は 2 つまで並べ、残りは「＋n」）。</summary>
+    private void Rebuild()
+    {
+        _arrows.Clear();
+        foreach (var g in _flows.GroupBy(f => (f.From, f.To, f.Kind)).OrderBy(g => g.Key.From).ThenBy(g => g.Key.To).ThenBy(g => g.Key.Kind))
+        {
+            var words = g.Select(f => f.Word).Distinct().ToList();
+            string text = words[0] + (words.Count > 1 ? $"＋{words.Count - 1}" : "");   // 語は 1 つ（同じ向き・同じ種類の残りは「＋n」——席のあいだに収まる幅にする）
+            bool bold = _labelsAll || (_focus >= 0 && (g.Key.From == _focus || g.Key.To == _focus));
+            _arrows.Add(new Arrow(g.Key.From, g.Key.To, g.Key.Kind, text, bold, g.Any(f => f.Alive), g.All(f => f.Conditional)));
+        }
     }
 
     public override void _Draw()
     {
+        Font font = SeatLinks.LabelFont;
         float pulse = 0.5f + 0.5f * Mathf.Sin(_beat * 5f);
+        // 列の札（後衛・中衛・前衛）。列で変わる特性の駒を持っているあいだ、効く列に小さな印と語。
+        foreach (var (row, col, name) in new[] { (Row.Back, 2, "後衛"), (Row.Mid, 1, "中衛"), (Row.Front, 0, "前衛") })
+        {
+            float x = Size.X - 17 - Face / 2 - col * StepX;
+            var marks = _rowMarks.Where(m => m.Row == row).Select(m => m.Word).ToList();
+            string text = marks.Count > 0 ? $"{name}　▲{string.Join("・", marks)}" : name;
+            DrawString(font, new Vector2(x - 80, 13), text, HorizontalAlignment.Center, 160, 13, marks.Count > 0 ? AliveColor : new Color(0.72f, 0.75f, 0.74f));
+        }
         for (int slot = 0; slot < Grid.Length; slot++)
         {
             Rect2 tile = Tile(slot);
-            bool empty = _seats.All(s => s.Slot != slot);
+            bool empty = _seats.All(s => s.Slot != slot || s.Ghost);
             DrawRect(tile, new Color(_tint.R * 0.22f, _tint.G * 0.22f, _tint.B * 0.22f, empty ? (_open ? 0.42f : 0.22f) : 0.85f));
             DrawRect(tile, new Color(_tint.R, _tint.G, _tint.B, empty ? (_open ? 0.38f : 0.14f) : 0.45f), false, empty ? 1f : 1.5f);
-            // 空席には席の名前を薄く（前1 ／ 前3 ／ 中央 ／ 後1 ／ 後3——戦闘・会戦の台と同じ呼び方）。
-            if (empty) DrawString(SeatLinks.LabelFont, new Vector2(tile.Position.X, tile.GetCenter().Y + 5), FormationRules.SeatNames[slot], HorizontalAlignment.Center, tile.Size.X, 14, new Color(_tint.R, _tint.G, _tint.B, _open ? 0.55f : 0.25f));
-            if (_hints is null || !_hints.TryGetValue(slot, out Map11FormHints.Hint? h)) continue;
-            // 持っているあいだ: 置ける席が光る。線が立たない席は白く薄く。
-            if (h.Sign is { } sign)
-            {
-                Color c = ColorOf(sign);
-                DrawRect(tile.Grow(3), new Color(c.R, c.G, c.B, 0.20f + 0.20f * pulse));
-            }
-            else DrawRect(tile, new Color(1, 1, 1, 0.04f + 0.04f * pulse));
+            if (_seats.All(s => s.Slot != slot))
+                DrawString(font, new Vector2(tile.Position.X, tile.GetCenter().Y + 5), FormationRules.SeatNames[slot], HorizontalAlignment.Center, tile.Size.X, 14, new Color(_tint.R, _tint.G, _tint.B, _open ? 0.55f : 0.25f));
+            // 駒を持っているあいだ: 置ける席はどれも同じ淡い色で光る（良し悪しでは塗らない）。
+            if (_placing && _open) DrawRect(tile, new Color(PlaceColor.R, PlaceColor.G, PlaceColor.B, 0.16f + 0.14f * pulse));
         }
-        // 隣どうしの関係の線（得 ＝ 緑・損 ＝ 赤・両方 ＝ 金——会戦の台と同じ色）。条件つきは細く。持っているあいだは薄く。
-        foreach (Map11Relations.Link l in _links)
-        {
-            Color c = SeatLinks.ColorOf(l.Sign);
-            DrawLine(Centre(l.From), Centre(l.To), new Color(c.R, c.G, c.B, _hints is null ? 0.9f : 0.3f), l.Conditional ? 2f : 4f, true);
-        }
-        Font font = SeatLinks.LabelFont;
         foreach (Seat s in _seats)
         {
             Vector2 c = Centre(s.Slot);
             var bar = new Rect2(c.X - Face / 2, c.Y + Face / 2 + 4, Face, 6);
             DrawRect(bar, new Color(0, 0, 0, 0.6f));
             if (s.Alive) DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * Mathf.Clamp((float)s.Hp / Math.Max(1, s.Max), 0, 1), bar.Size.Y)), Color.FromHtml("#71d7a1"));
-            if (s.Star > 0 && _hints is null)
+            if (s.Star > 0)
                 DrawString(font, new Vector2(c.X - Face / 2, c.Y + Face / 2 + 23), new string('★', s.Star), HorizontalAlignment.Left, -1, 12, s.Alive ? Color.FromHtml("#ffd874") : new Color(0.5f, 0.5f, 0.5f));
         }
     }
 
-    /// <summary>顔の上に描くもの: 光る席の縁・元になる線の語（席の下の端に小さく）・レリックの印。</summary>
+    /// <summary>顔の上に描くもの: 置ける席の縁・矢印と語・「活きる」の印・光る顔・レリックの印。</summary>
     private void DrawOver()
     {
         Font font = SeatLinks.LabelFont;
         float pulse = 0.5f + 0.5f * Mathf.Sin(_beat * 5f);
+        _labels.Clear();
+        if (_placing && _open)
+            for (int slot = 0; slot < Grid.Length; slot++)
+                _over.DrawRect(Tile(slot), new Color(PlaceColor.R, PlaceColor.G, PlaceColor.B, 0.65f + 0.35f * pulse), false, 2f);
+        if (_held >= 0) _over.DrawRect(Tile(_held).Grow(1), new Color(1f, 0.90f, 0.62f, 0.9f), false, 2.5f);
+        if (_focus >= 0 && _placing) _over.DrawRect(Tile(_focus).Grow(2), new Color(PlaceColor.R, PlaceColor.G, PlaceColor.B, 0.95f), false, 2.5f);
         foreach (Seat s in _seats)
         {
-            if (!s.Relic) continue;
-            // レリックの印（顔の左上・金の菱）。
-            Vector2 c = Centre(s.Slot) + new Vector2(-Face / 2 + 7, -Face / 2 + 7);
-            var gem = new[] { c + new Vector2(0, -9), c + new Vector2(8, 0), c + new Vector2(0, 9), c + new Vector2(-8, 0) };
-            _over.DrawColoredPolygon(gem, Color.FromHtml("#ffd24a"));
-            _over.DrawPolyline(gem.Append(gem[0]).ToArray(), Color.FromHtml("#5a3d05"), 1.5f, true);
+            Vector2 c = Centre(s.Slot);
+            if (s.Relic)
+            {
+                Vector2 g = c + new Vector2(-Face / 2 + 7, -Face / 2 + 7);
+                var gem = new[] { g + new Vector2(0, -9), g + new Vector2(8, 0), g + new Vector2(0, 9), g + new Vector2(-8, 0) };
+                _over.DrawColoredPolygon(gem, Color.FromHtml("#ffd24a"));
+                _over.DrawPolyline(gem.Append(gem[0]).ToArray(), Color.FromHtml("#5a3d05"), 1.5f, true);
+            }
+            // 関係のある駒（手札の駒を選んでいるとき）: 顔の縁が光る。
+            if (s.Lit) _over.DrawArc(c, Face / 2 + 3, 0, Mathf.Tau, 40, new Color(PlaceColor.R, PlaceColor.G, PlaceColor.B, 0.9f), 2.5f, true);
+            // 「活きる」矢印の、使う駒の顔が 1 回光る。
+            float age = _beat - _flashAt;
+            if (_flash.Contains(s.Slot) && age is >= 0 and < 0.9f)
+                _over.DrawArc(c, Face / 2 + 4 + age * 10, 0, Mathf.Tau, 40, new Color(AliveColor.R, AliveColor.G, AliveColor.B, 1f - age / 0.9f), 4f, true);
         }
-        if (_held >= 0) _over.DrawRect(Tile(_held).Grow(1), new Color(1f, 0.90f, 0.62f, 0.9f), false, 2.5f);
-        if (_hints is null) return;
-        foreach (var (slot, h) in _hints)
+
+        // ---- 矢印: 同じ 2 席のあいだに何本もあるときは、横へずらして並べる ----
+        var tags = new List<(string Text, Rect2 Box, bool Alive)>();
+        foreach (var pair in _arrows.GroupBy(a => (Math.Min(a.From, a.To), Math.Max(a.From, a.To))))
         {
-            Rect2 tile = Tile(slot);
-            if (h.Sign is not { } sign)
+            var list = pair.ToList();
+            Vector2 pa = Centre(pair.Key.Item1), pb = Centre(pair.Key.Item2);
+            Vector2 dir = (pb - pa).Normalized(), side = new Vector2(-dir.Y, dir.X);
+            for (int i = 0; i < list.Count; i++)
             {
-                _over.DrawRect(tile, new Color(1, 1, 1, 0.25f + 0.2f * pulse), false, 1.5f);
-                continue;
+                Arrow a = list[i];
+                float off = (i - (list.Count - 1) / 2f) * 11f;
+                Vector2 from = Centre(a.From) + side * off, to = Centre(a.To) + side * off;
+                Vector2 d = (to - from).Normalized();
+                Vector2 p0 = from + d * (Face / 2 + 5), p1 = to - d * (Face / 2 + 9);
+                float alpha = a.Bold ? 0.96f : 0.26f, width = a.Bold ? 3f : 1.5f;
+                var ink = new Color(Ink.R, Ink.G, Ink.B, alpha);
+                // 線の形で種類を分ける: 守る・強める ＝ 実線 ／ 渡す ＝ 破線 ／ 奪う ＝ 点線。
+                switch (a.Kind)
+                {
+                    case Map11Carry.Kind.Give: _over.DrawDashedLine(p0, p1, ink, width, 10f, true, true); break;
+                    case Map11Carry.Kind.Take: _over.DrawDashedLine(p0, p1, ink, width, 3.5f, true, true); break;
+                    default: _over.DrawLine(p0, p1, ink, width, true); break;
+                }
+                Vector2 n = new(-d.Y, d.X);
+                _over.DrawColoredPolygon(new[] { p1 + d * 9, p1 - d * 3 + n * 6, p1 - d * 3 - n * 6 }, ink);
+                // 届いた先（か同じ隊）が、運ばれたものを使う: 矢印の先に上向きの三角。
+                if (a.Alive)
+                {
+                    Vector2 m = p1 - d * 16 + n * 13;
+                    var tri = new[] { m + new Vector2(0, -8), m + new Vector2(7, 5), m + new Vector2(-7, 5) };
+                    _over.DrawColoredPolygon(tri, new Color(AliveColor.R, AliveColor.G, AliveColor.B, a.Bold ? 1f : 0.5f));
+                    if (a.Bold) _over.DrawPolyline(tri.Append(tri[0]).ToArray(), Color.FromHtml("#3a2a05"), 1.2f, true);
+                }
+                if (!a.Bold) continue;
+                // 語は 2 席の真ん中に（同じ 2 席に濃い矢印が何本もあれば、縦に積む）。
+                int bolds = list.Count(x => x.Bold), k = list.Take(i).Count(x => x.Bold);
+                Vector2 mid = (pa + pb) / 2 + new Vector2(0, (k - (bolds - 1) / 2f) * 20f);
+                float w = font.GetStringSize(a.Text, HorizontalAlignment.Left, -1, 12).X + 8;
+                var box = new Rect2(mid.X - w / 2, mid.Y - 9, w, 18);
+                _labels.Add((a.Text, box));
+                tags.Add((a.Text, box, a.Alive));
             }
-            Color c = ColorOf(sign);
-            _over.DrawRect(tile.Grow(3), new Color(c.R, c.G, c.B, 0.75f + 0.25f * pulse), false, 3.5f);
-            // 元になっている線の語（2 つまで）。席の下の端に、語ごとの色で。
-            float y = tile.End.Y + 2;
-            foreach (var (word, ws) in h.Words.Take(2).Reverse())
-            {
-                Color wc = ColorOf(ws);
-                float w = Math.Min(tile.Size.X + 14, font.GetStringSize(word, HorizontalAlignment.Left, -1, 12).X + 8);
-                var chip = new Rect2(tile.GetCenter().X - w / 2, y - 17, w, 17);
-                _over.DrawRect(chip, new Color(0.05f, 0.06f, 0.08f, 0.94f));
-                _over.DrawRect(chip, wc, false, 1.5f);
-                _over.DrawString(font, new Vector2(chip.Position.X, y - 4), word, HorizontalAlignment.Center, w, 12, wc.Lightened(0.25f));
-                y -= 18;
-            }
+        }
+        // 語は最後にまとめて描く（後から引く線が、先の語の上を通らないように）。
+        foreach (var (text, box, alive) in tags)
+        {
+            _over.DrawRect(box, new Color(0.04f, 0.05f, 0.07f, 1f));
+            _over.DrawRect(box, alive ? AliveColor : new Color(Ink.R, Ink.G, Ink.B, 0.7f), false, 1f);
+            _over.DrawString(font, new Vector2(box.Position.X, box.Position.Y + 13), text, HorizontalAlignment.Center, box.Size.X, 12, alive ? AliveColor.Lightened(0.2f) : Ink);
         }
     }
 }
 
-/// <summary>顔の丸と名前の並び（手札・呼べる駒）。枚数に合わせて顔を小さくして、入れ物に収める。</summary>
+/// <summary>顔の丸と名前の並び（手札）。枚数に合わせて顔を小さくして、入れ物に収める。</summary>
 public partial class FormFaces : Control
 {
-    /// <summary>札 1 枚。<c>Sub</c> は名前の下の 1 語（値段など）・<c>Tag</c> は顔の右上の小さな印（軸の 1 字）。</summary>
-    public readonly record struct Card(UnitDef Def, string Name, string Sub, Color SubColor, bool Dark, bool Held, int Star, bool Relic, string Tag, Color TagColor, bool Off);
+    /// <summary>札 1 枚。<c>Lit</c> は関係のある駒（縁が光る）。</summary>
+    public readonly record struct Card(UnitDef Def, string Name, bool Dark, bool Held, int Star, bool Relic, bool Lit);
 
     private static readonly float[] FaceSizes = { 58, 52, 46, 40, 34, 28 };
     private List<Card> _cards = new();
@@ -217,22 +299,16 @@ public partial class FormFaces : Control
 
     internal int Count => _cards.Count;
     internal float FaceSize => _face;
+    internal int LitCount => _cards.Count(c => c.Lit);
     /// <summary>並べた札が全部、入れ物の中に収まっているか（検査が読む）。</summary>
     internal bool Fits => _cards.Count == 0 || Cell(_cards.Count - 1).End.Y <= Size.Y + 0.5f;
 
-    /// <summary>この大きさの入れ物に、<paramref name="count"/> 枚が収まるか（いちばん小さい顔で）。</summary>
-    internal bool FitsCount(int count, bool sub)
-    {
-        var (_, _, cols, rows) = Layout(count, sub);
-        return cols * rows >= count;
-    }
-
-    private (float Face, Vector2 Cell, int Cols, int Rows) Layout(int count, bool sub)
+    private (float Face, Vector2 Cell, int Cols, int Rows) Layout(int count)
     {
         (float, Vector2, int, int) last = default;
         foreach (float face in FaceSizes.Where(f => f <= MaxFace))
         {
-            var cell = new Vector2(face + 12, face + (face >= 40 ? 17 : 13) + (sub ? 15 : 0));
+            var cell = new Vector2(face + 12, face + (face >= 40 ? 17 : 13));
             int cols = Math.Max(1, (int)(Size.X / cell.X)), rows = Math.Max(1, (int)(Size.Y / cell.Y));
             last = (face, cell, cols, rows);
             if (cols * rows >= count) return last;
@@ -261,7 +337,7 @@ public partial class FormFaces : Control
             var face = new UnitFaceIcon { MouseFilter = MouseFilterEnum.Ignore };
             face.SetUnit(c.Def);
             face.TooltipText = "";
-            face.Modulate = c.Dark ? new Color(0.30f, 0.30f, 0.33f) : c.Off ? new Color(0.62f, 0.62f, 0.64f) : Colors.White;
+            face.Modulate = c.Dark ? new Color(0.30f, 0.30f, 0.33f) : Colors.White;
             AddChild(face);
             _faces.Add(face);
         }
@@ -271,7 +347,7 @@ public partial class FormFaces : Control
 
     private void Place()
     {
-        var (face, cell, cols, _) = Layout(_cards.Count, _cards.Any(c => c.Sub.Length > 0));
+        var (face, cell, cols, _) = Layout(_cards.Count);
         _face = face; _cellW = cell.X; _cellH = cell.Y; _cols = cols;
         for (int i = 0; i < _faces.Count; i++)
         {
@@ -297,24 +373,16 @@ public partial class FormFaces : Control
             Card c = _cards[i];
             Rect2 cell = Cell(i);
             Vector2 centre = cell.Position + new Vector2(_cellW / 2, 2 + _face / 2);
+            if (c.Lit) _over.DrawArc(centre, _face / 2 + 2, 0, Mathf.Tau, 40, new Color(FormBoard.PlaceColor.R, FormBoard.PlaceColor.G, FormBoard.PlaceColor.B, 0.95f), 3f, true);
             if (c.Held) _over.DrawArc(centre, _face / 2 + 2, 0, Mathf.Tau, 40, new Color(1f, 0.90f, 0.62f), 3f, true);
-            Color ink = c.Dark ? new Color(0.55f, 0.55f, 0.58f) : c.Held ? new Color(1f, 0.93f, 0.7f) : UiKit.Ink;
+            Color ink = c.Dark ? new Color(0.55f, 0.55f, 0.58f) : c.Held ? new Color(1f, 0.93f, 0.7f) : c.Lit ? FormBoard.PlaceColor.Lightened(0.3f) : UiKit.Ink;
             _over.DrawString(font, new Vector2(cell.Position.X, cell.Position.Y + _face + 2 + nameSize), c.Name, HorizontalAlignment.Center, _cellW, nameSize, ink);
-            if (c.Sub.Length > 0)
-                _over.DrawString(font, new Vector2(cell.Position.X, cell.Position.Y + _face + 3 + nameSize + 13), c.Sub, HorizontalAlignment.Center, _cellW, 12, c.SubColor);
             if (c.Star > 1)
                 _over.DrawString(font, new Vector2(cell.Position.X + (_cellW - _face) / 2 - 1, cell.Position.Y + _face + 1), new string('★', c.Star), HorizontalAlignment.Left, -1, 10, Color.FromHtml("#ffd874"));
             if (c.Relic)
             {
                 Vector2 g = centre + new Vector2(-_face / 2 + 6, -_face / 2 + 7);
                 _over.DrawColoredPolygon(new[] { g + new Vector2(0, -7), g + new Vector2(6, 0), g + new Vector2(0, 7), g + new Vector2(-6, 0) }, Color.FromHtml("#ffd24a"));
-            }
-            if (c.Tag.Length > 0)
-            {
-                Vector2 t = centre + new Vector2(_face / 2 - 7, -_face / 2 + 8);
-                _over.DrawCircle(t, 9, new Color(0.05f, 0.06f, 0.08f, 0.95f));
-                _over.DrawArc(t, 9, 0, Mathf.Tau, 20, c.TagColor, 1.5f, true);
-                _over.DrawString(font, t + new Vector2(-9, 4), c.Tag, HorizontalAlignment.Center, 18, 11, c.TagColor.Lightened(0.2f));
             }
             if (c.Dark)
             {
@@ -325,11 +393,182 @@ public partial class FormFaces : Control
     }
 }
 
-/// <summary>駒の札の立ち絵。顔が上の 1／4 あたりに来るように切り出して描く（絵には書き込まない）。</summary>
+/// <summary>隊の一覧。1 隊 1 行——「第 n 隊」と 5 体の顔を席の順に（後衛 → 前衛・空席は空の丸）。選んでいる隊に枠。</summary>
+public partial class FormSquadList : Control
+{
+    /// <summary>1 行。<c>Faces</c> は席の順（後1・後3・中央・前1・前3）で 5 つ（空席は null）。</summary>
+    public readonly record struct Line(int Squad, string Label, string Note, UnitDef?[] Faces, bool Selected, bool Dim, bool Lost);
+
+    internal const float RowH = 60, FaceSize = 30;
+    /// <summary>顔を並べる席の順（台と同じ向き: 左が後衛・右が前衛）。</summary>
+    internal static readonly int[] SeatOrder = { 3, 4, 2, 0, 1 };
+    private List<Line> _lines = new();
+    private readonly List<UnitFaceIcon> _faces = new();
+
+    public FormSquadList()
+    {
+        MouseFilter = MouseFilterEnum.Stop;
+        MouseDefaultCursorShape = CursorShape.PointingHand;
+    }
+
+    internal IReadOnlyList<Line> Lines => _lines;
+    internal Rect2 RowLocal(int i) => new(0, i * (RowH + 5), Size.X, RowH);
+    internal Rect2 RowRect(int i) { Rect2 r = RowLocal(i); return new Rect2(GlobalPosition + r.Position, r.Size); }
+    internal int RowAt(Vector2 local)
+    {
+        for (int i = 0; i < _lines.Count; i++)
+            if (RowLocal(i).HasPoint(local)) return i;
+        return -1;
+    }
+
+    internal void Set(List<Line> lines)
+    {
+        _lines = lines;
+        CustomMinimumSize = new Vector2(196, lines.Count * (RowH + 5));
+        foreach (UnitFaceIcon f in _faces) { RemoveChild(f); f.QueueFree(); }
+        _faces.Clear();
+        for (int i = 0; i < lines.Count; i++)
+            for (int k = 0; k < 5; k++)
+            {
+                if (lines[i].Faces[k] is not { } def) continue;
+                var face = new UnitFaceIcon { CustomMinimumSize = new Vector2(FaceSize, FaceSize), Size = new Vector2(FaceSize, FaceSize), MouseFilter = MouseFilterEnum.Ignore };
+                face.SetUnit(def);
+                face.TooltipText = "";
+                face.Position = Spot(i, k) - new Vector2(FaceSize, FaceSize) / 2;
+                face.Modulate = lines[i].Lost ? new Color(0.3f, 0.3f, 0.33f) : lines[i].Dim ? new Color(0.72f, 0.72f, 0.75f) : Colors.White;
+                AddChild(face);
+                _faces.Add(face);
+            }
+        QueueRedraw();
+    }
+
+    private Vector2 Spot(int row, int k) => new(22 + k * (FaceSize + 5), row * (RowH + 5) + 40);
+
+    public override void _Draw()
+    {
+        Font font = SeatLinks.LabelFont;
+        for (int i = 0; i < _lines.Count; i++)
+        {
+            Line l = _lines[i];
+            Rect2 r = RowLocal(i);
+            DrawRect(r, l.Selected ? new Color(0.24f, 0.20f, 0.09f, 0.95f) : new Color(0.09f, 0.11f, 0.14f, 0.9f));
+            DrawRect(r, l.Selected ? Color.FromHtml("#f1c96b") : new Color(0.30f, 0.35f, 0.40f), false, l.Selected ? 2.5f : 1f);
+            Color ink = l.Lost ? new Color(0.5f, 0.5f, 0.52f) : l.Selected ? Color.FromHtml("#fff1c4") : UiKit.Ink;
+            DrawString(font, new Vector2(r.Position.X + 8, r.Position.Y + 17), l.Label, HorizontalAlignment.Left, -1, 14, ink);
+            DrawString(font, new Vector2(r.Position.X, r.Position.Y + 17), l.Note, HorizontalAlignment.Right, r.Size.X - 8, 13, l.Dim ? new Color(0.62f, 0.64f, 0.66f) : UiKit.Muted);
+            for (int k = 0; k < 5; k++)
+                if (l.Faces[k] is null)
+                    DrawArc(Spot(i, k), FaceSize / 2 - 1, 0, Mathf.Tau, 24, new Color(0.45f, 0.5f, 0.55f, l.Lost ? 0.3f : 0.7f), 1.2f, true);   // 空席 ＝ 空の丸
+        }
+    }
+}
+
+/// <summary>仲間を呼ぶ候補の縦長のカード（立ち絵の上半身・名前・軸の印・値段）。金が足りないカードは暗く。</summary>
+public partial class FormCallCards : Control
+{
+    public readonly record struct Card(UnitDef Def, string Name, string Price, bool Can, string Tag, Color TagColor);
+
+    private List<Card> _cards = new();
+    private readonly List<FormPortrait> _arts = new();
+    private readonly Control _over = new() { MouseFilter = MouseFilterEnum.Ignore };
+    private int _hover = -1;
+
+    public FormCallCards()
+    {
+        MouseFilter = MouseFilterEnum.Stop;
+        MouseDefaultCursorShape = CursorShape.PointingHand;
+        _over.SetAnchorsPreset(LayoutPreset.FullRect);
+        _over.Draw += DrawOver;
+        AddChild(_over);
+    }
+
+    internal int Count => _cards.Count;
+    internal bool Fits => _cards.Count == 0 || (CardLocal(_cards.Count - 1).End.X <= Size.X + 0.5f && CardLocal(0).Size.X >= 70);
+    internal bool HasArt(int i) => i >= 0 && i < _arts.Count && _arts[i].HasArt;
+    internal bool IsDark(int i) => i >= 0 && i < _cards.Count && !_cards[i].Can;
+
+    private float CardW => _cards.Count == 0 ? 0 : Math.Min(140, (Size.X - 8 * (Math.Max(3, _cards.Count) - 1)) / Math.Max(3, _cards.Count));
+    internal Rect2 CardLocal(int i) => new(i * (CardW + 8), 0, CardW, Size.Y);
+    internal Rect2 CardRect(int i) { Rect2 c = CardLocal(i); return new Rect2(GlobalPosition + c.Position, c.Size); }
+    internal int IndexAt(Vector2 local)
+    {
+        for (int i = 0; i < _cards.Count; i++)
+            if (CardLocal(i).HasPoint(local)) return i;
+        return -1;
+    }
+
+    internal void Hover(int index) { if (_hover == index) return; _hover = index; _over.QueueRedraw(); }
+
+    internal void Set(List<Card> cards)
+    {
+        _cards = cards;
+        foreach (FormPortrait a in _arts) { RemoveChild(a); a.QueueFree(); }
+        _arts.Clear();
+        foreach (Card c in cards)
+        {
+            var art = new FormPortrait { Wide = 3.0f };
+            art.SetUnit(c.Def);
+            art.Modulate = c.Can ? Colors.White : new Color(0.42f, 0.42f, 0.45f);
+            AddChild(art);
+            _arts.Add(art);
+        }
+        MoveChild(_over, -1);
+        Place();
+    }
+
+    private void Place()
+    {
+        for (int i = 0; i < _arts.Count; i++)
+        {
+            Rect2 c = CardLocal(i);
+            _arts[i].Position = c.Position + new Vector2(3, 3);
+            _arts[i].Size = new Vector2(Math.Max(1, c.Size.X - 6), Math.Max(1, c.Size.Y - 46));
+        }
+        QueueRedraw();
+        _over.QueueRedraw();
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what == NotificationResized) Place();
+    }
+
+    public override void _Draw()
+    {
+        for (int i = 0; i < _cards.Count; i++)
+            DrawRect(CardLocal(i), new Color(0.08f, 0.10f, 0.13f, 0.96f));
+    }
+
+    private void DrawOver()
+    {
+        Font font = SeatLinks.LabelFont;
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            Card c = _cards[i];
+            Rect2 r = CardLocal(i);
+            Color edge = !c.Can ? new Color(0.30f, 0.32f, 0.35f) : i == _hover ? Color.FromHtml("#fff1c4") : Color.FromHtml("#bea16a");
+            _over.DrawRect(r, edge, false, i == _hover && c.Can ? 2.5f : 1.5f);
+            Color ink = c.Can ? UiKit.Ink : new Color(0.55f, 0.55f, 0.58f);
+            _over.DrawString(font, new Vector2(r.Position.X, r.End.Y - 26), c.Name, HorizontalAlignment.Center, r.Size.X, 15, ink);
+            _over.DrawString(font, new Vector2(r.Position.X, r.End.Y - 7), c.Price, HorizontalAlignment.Center, r.Size.X, 15, c.Can ? Color.FromHtml("#ffd874") : new Color(0.55f, 0.5f, 0.4f));
+            if (c.Tag.Length > 0)
+            {
+                Vector2 t = r.Position + new Vector2(r.Size.X - 15, 15);
+                _over.DrawCircle(t, 11, new Color(0.05f, 0.06f, 0.08f, 0.95f));
+                _over.DrawArc(t, 11, 0, Mathf.Tau, 24, c.TagColor, 1.8f, true);
+                _over.DrawString(font, t + new Vector2(-11, 5), c.Tag, HorizontalAlignment.Center, 22, 13, c.TagColor.Lightened(0.2f));
+            }
+        }
+    }
+}
+
+/// <summary>立ち絵。顔が上の 1／4 あたりに来るように切り出して描く（絵には書き込まない）。</summary>
 public partial class FormPortrait : Control
 {
     private Texture2D? _tex;
     private Vector3 _frame;
+    /// <summary>切り出す幅（顔の四角の何倍か・小さいほど顔に寄る）。</summary>
+    internal float Wide = 2.6f;
 
     public FormPortrait() { MouseFilter = MouseFilterEnum.Ignore; ClipContents = true; }
 
@@ -352,12 +591,17 @@ public partial class FormPortrait : Control
         QueueRedraw();
     }
 
+    public override void _Notification(int what)
+    {
+        if (what == NotificationResized) QueueRedraw();
+    }
+
     public override void _Draw()
     {
         if (_tex is null || Size.X < 2 || Size.Y < 2) return;
         float tw = _tex.GetWidth(), th = _tex.GetHeight();
-        // 顔の四角（幅の _frame.Z）の 2.6 倍の幅を切り出す。顔の真ん中が、札の上から 30% に来るように。
-        float w = Math.Min(tw, tw * _frame.Z * 2.6f), h = w * Size.Y / Size.X;
+        // 顔の四角（幅の _frame.Z）の Wide 倍の幅を切り出す。顔の真ん中が、札の上から 30% に来るように。
+        float w = Math.Min(tw, tw * _frame.Z * Wide), h = w * Size.Y / Size.X;
         if (h > th) { h = th; w = h * Size.X / Size.Y; }
         float x = Math.Clamp(tw * _frame.X - w / 2, 0, tw - w), y = Math.Clamp(th * _frame.Y - h * 0.30f, 0, th - h);
         DrawTextureRectRegion(_tex, new Rect2(Vector2.Zero, Size), new Rect2(x, y, w, h));

@@ -30,6 +30,8 @@ public partial class Map11Main
     internal IEnumerable<Rect2> SideRects()
     {
         if (ClashShown) yield return ClashRect;
+        // 第484期: 編成のあいだも名札を出す——編成の札と駒の札の下には入れない。
+        if (FormShown) { yield return FormRect; if (FormCardRect.Size.X > 0) yield return FormCardRect; }
     }
 
     /// <summary>遭遇の台が出ているか。</summary>
