@@ -2049,6 +2049,11 @@ description: 第259期に `CLAUDE.md` の「コマンド」節を**逐語で**�
         # `,form-ops`（`--map-chapter-play=7 --map-chapter-stop=1` と使う）は操作の門: 外す・置く・入れ替える・呼ぶ・強化・レリックを、新しい札と今の 2D の口で 1 通しずつ行い隊と金を比べる（`FORM_OPS_COMPLETE ok=`）。
         # `,form-swap` は測りの口（損の線がいちばん少ない並べ替えと、今の並びの勝ち目 20 回）。`,form-old` ／ `,form-old-mid` は今の編成画面の写し（`--form-old` と使う）。`--map3d-layout-smoke` に「編成の札」の 2 場面を足した。
         # 今の編成画面に戻す口は `--form-old`。報告は `design/PHASE483_FORMATION.md`
+    Godot_console.exe --path DemoApp --headless res://Map11Main.tscn -- --form-relation-smoke
+        # **第484期**: 関係の門（`Map11Main.FormShots.cs`・頭なし・約 2 秒・第483期の `--form-hint-smoke` はこの門の別名）。
+        # (a) 52 体の持つ特性がどれも `Map11Carry` の 線を出す ／ 運ばれたものを使う ／ 列で変わる ／ 席に関係しない（か `Map11Relations.Unresolved`）に分けてある——**分けていない特性を駒に付けると落ちる**
+        # (b) 線を出す札と運ぶものの表の鍵が同じ・矢印の語は全角 6 字以内・「使う特性」に持ち主がいる・呪いを隣へ運ぶ駒の隣の「呪いを使う駒」に印 (c) 52 体 × 60 通りの並びで、置く前に見せる矢印 ＝ 本当に置いた後の台の線。
+        # 表（`FORM_RELATION_LINE` ／ `_USE` ／ `_ROW`）も吐く。合否は `FORM_RELATION_SMOKE_COMPLETE ok=`。場面 `,form-all` は第484期に 4 列・矢印・「活きる」・呼ぶカード・並び替えに直した（3 盤 × 2 画面は `DemoApp/.tmp/p484/form_all.sh <置き場>`）。報告は `design/PHASE484_FORMATION2.md`
     Godot_console.exe --path DemoApp res://Map11Main.tscn -- --map3d --story --map-chapter=7 "--map3d-play=split|p1|hb1,<写しの置き場>"
         # **第481期**: 遊ぶ口に `--story` を付けると会話の場面を出す（既定は飛ばす）。会話はふつうに読む速さで自動で送り、勝ったら結果のボタンを押して
         # 次の場面まで見てから終わる（`MAP3D_PLAY_COMPLETE … story_after=`）。場面ごとの秒数は `STORY_DONE 場面 n … 秒` の行。`--no-story` は遊ぶ起動でも必ず飛ばす
