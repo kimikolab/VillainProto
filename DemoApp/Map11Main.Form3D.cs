@@ -46,7 +46,17 @@ public partial class Map11Main
     private FormPortrait _formArt = null!;
     private UnitFaceIcon _formGhost = null!;
     private Label _formSay = null!, _formToast = null!, _formHandTitle = null!, _formGoldNum = null!, _formGoldUses = null!, _formOfferNote = null!, _formBoardTitle = null!;
-    private VBoxContainer _formRelics = null!, _formCardBody = null!, _formCallBox = null!;
+    private VBoxContainer _formRelics = null!, _formCardBody = null!, _formCallBox = null!, _formCardSide = null!;
+    private HBoxContainer _formCardTop = null!;
+    /// <summary>駒の札の幅（要約 1 行 ＝ 全角 24 字が 12px で収まる幅 ＋ 縁）。</summary>
+    private const float FormCardWide = 312;
+    /// <summary>駒の札の「くわしく」（全文）を開いているか。札の大きさは変えず、上の段（立ち絵）と入れ替える。</summary>
+    private bool _formMore;
+    private UnitDef? _formCardLast;
+    internal bool FormCardMore => _formMore;
+    internal Button? FormMoreButton { get; private set; }
+    internal string FormCardFull { get; private set; } = "";
+    internal FormPortrait FormCardArt => _formArt;
     private HBoxContainer _formFoeTipRow = null!;
     private ScrollContainer _formRelicBox = null!;
     private Button _formTabRelic = null!, _formDefault = null!, _formGo = null!, _formReroll = null!, _formSlot = null!, _formSortButton = null!;
@@ -259,14 +269,21 @@ public partial class Map11Main
         _formCard = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Stop, Visible = false };
         _formCard.AddThemeStyleboxOverride("panel", Map3DHud.Box(new Color(0.045f, 0.055f, 0.075f, 0.96f), Color.FromHtml("#4c5a66"), 2, 12, 9));
         _formCard.AnchorLeft = _formCard.AnchorRight = 1; _formCard.AnchorTop = _formCard.AnchorBottom = 1f - FormShare;
-        _formCard.OffsetLeft = -330; _formCard.OffsetRight = -12; _formCard.OffsetTop = _formCard.OffsetBottom = -8;
+        _formCard.OffsetLeft = -12 - FormCardWide; _formCard.OffsetRight = -12; _formCard.OffsetTop = _formCard.OffsetBottom = -8;
         _formCard.GrowVertical = Control.GrowDirection.Begin;
         _form.AddChild(_formCard);
         var cardCol = new VBoxContainer();
         cardCol.AddThemeConstantOverride("separation", 5);
         _formCard.AddChild(cardCol);
-        _formArt = new FormPortrait { CustomMinimumSize = new Vector2(296, 128), Wide = 3.4f };
-        cardCol.AddChild(_formArt);
+        // 上の段: 左に立ち絵（顔が上 1／3 に来るよう、顔の表から切る）・右に名前と数値と強化の行。
+        _formCardTop = new HBoxContainer();
+        _formCardTop.AddThemeConstantOverride("separation", 8);
+        cardCol.AddChild(_formCardTop);
+        _formArt = new FormPortrait { CustomMinimumSize = new Vector2(96, 118), Wide = 2.1f };
+        _formCardTop.AddChild(_formArt);
+        _formCardSide = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _formCardSide.AddThemeConstantOverride("separation", 3);
+        _formCardTop.AddChild(_formCardSide);
         _formCardBody = new VBoxContainer();
         _formCardBody.AddThemeConstantOverride("separation", 4);
         cardCol.AddChild(_formCardBody);
@@ -533,7 +550,7 @@ public partial class Map11Main
             UnitDef d = St.Offers[k];
             var (mark, tint) = AxisMarkOf(d);
             string price = St.FreePicks > 0 ? "無料" : $"金 {St.RecruitPrice}";
-            offers.Add(new FormCallCards.Card(d, Map11FormHints.ShortName(d.Name), (St.Stackable(d) ? "重ね " : "") + price, St.CanRecruit(k), mark, tint));
+            offers.Add(new FormCallCards.Card(d, Map11FormHints.ShortName(d.Name), (St.Stackable(d) ? "重ね " : "") + price, St.CanRecruit(k), mark, tint, Map11UnitLines.Plus(d)));
         }
         _formOffers.Set(offers);
         _formReroll.Visible = g.On && g.Reroll > 0;
@@ -722,61 +739,88 @@ public partial class Map11Main
         FormCardMinus = FormCardPlus = FormCardStats = FormCardEnhance = "";
         FormCardPinned = unit is not null;
         foreach (Node child in _formCardBody.GetChildren()) { _formCardBody.RemoveChild(child); child.QueueFree(); }
-        if (def is null || kind == FormCardKind.None) { _formCard.Visible = false; return; }
+        foreach (Node child in _formCardSide.GetChildren()) { _formCardSide.RemoveChild(child); child.QueueFree(); }
+        FormMoreButton = null;
+        FormCardFull = "";
+        if (def is null || kind == FormCardKind.None) { _formCard.Visible = false; _formMore = false; _formCardLast = null; return; }
+        if (!ReferenceEquals(def, _formCardLast)) { _formCardLast = def; _formMore = false; }   // 駒が替わったら「くわしく」は畳む
         _formCard.Visible = true;
         _formArt.SetUnit(def);
         _formArt.Visible = _formArt.HasArt;
+        _formCardTop.Visible = !_formMore;
+        float inner = FormCardWide - 24;
 
         // 名前（二つ名つき）と☆
         var nameRow = new HBoxContainer();
-        nameRow.AddThemeConstantOverride("separation", 8);
-        Label name = UiKit.Text(def.Name, def.Name.Length > 9 ? 17 : 20, Colors.White);
+        nameRow.AddThemeConstantOverride("separation", 6);
+        Label name = UiKit.Text(def.Name, def.Name.Length > 8 ? 15 : 18, Colors.White);
         name.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         name.ClipText = true;
         nameRow.AddChild(name);
         string star = unit is not null ? St.StarText(unit.Def) : St.Stage.Stars.On ? "☆1" : "";
-        if (star.Length > 0) nameRow.AddChild(UiKit.Text(star, 15, Color.FromHtml("#ffd874")));
-        _formCardBody.AddChild(nameRow);
+        if (star.Length > 0) nameRow.AddChild(UiKit.Text(star, 14, Color.FromHtml("#ffd874")));
 
         // HP ／ 攻撃 ／ 速さ
         FormCardStats = $"HP {(unit is not null ? $"{Math.Max(0, unit.Hp)}／{unit.MaxHp}" : def.MaxHp.ToString())}　攻撃 {def.Attack}　速さ {def.Speed}";
-        _formCardBody.AddChild(UiKit.Text(FormCardStats, 14, UiKit.Ink));
-
-        // マイナス（赤）とプラス（青）は切らずに全文（長ければ札の中で送る）。
-        FormCardMinus = def.MinusText;
-        FormCardPlus = def.PlusText;
-        var texts = new VBoxContainer();
-        texts.AddThemeConstantOverride("separation", 5);
-        void Wrapped(string text, Color color)
-        {
-            Label l = UiKit.Text(text, 12, color);
-            l.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-            l.CustomMinimumSize = new Vector2(284, 0);
-            texts.AddChild(l);
-        }
-        if (def.MinusText.Length > 0) Wrapped("－ " + def.MinusText, Color.FromHtml("#ff9d93"));
-        if (def.PlusText.Length > 0) Wrapped("＋ " + def.PlusText, Color.FromHtml("#9cd0ff"));
-        if (unit?.Relic is TraitId has) Wrapped("◆ " + RelicLine(has), Color.FromHtml("#ffd24a"));
-        int need = (def.MinusText.Length + def.PlusText.Length) / 23 * 17 + 40;
-        var scroll = new ScrollContainer { CustomMinimumSize = new Vector2(296, Math.Clamp(need, 60, 150)), HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
-        scroll.AddChild(texts);
-        _formCardBody.AddChild(scroll);
-
         // 強化すると何が変わるか（今 → 強化後）。
         FormCardEnhance = kind == FormCardKind.Peek && unit is null && _formPeekNote.Length > 0 ? "" : FormEnhanceLine(def);
-        if (FormCardEnhance.Length > 0) _formCardBody.AddChild(UiKit.Text(FormCardEnhance, 13, Color.FromHtml("#ffd874")));
-        if (kind == FormCardKind.Peek && _formPeekNote.Length > 0) _formCardBody.AddChild(UiKit.Text(_formPeekNote, 14, GoldColor));
+        Label Side(string text, int size, Color color)
+        {
+            Label l = UiKit.Text(text, size, color);
+            l.AutowrapMode = TextServer.AutowrapMode.Arbitrary;
+            l.CustomMinimumSize = new Vector2(_formArt.Visible ? inner - 104 : inner, 0);
+            return l;
+        }
+        if (!_formMore)
+        {
+            _formCardSide.AddChild(nameRow);
+            _formCardSide.AddChild(Side(FormCardStats.Replace("　攻撃", "\n攻撃"), 13, UiKit.Ink));
+            if (FormCardEnhance.Length > 0) _formCardSide.AddChild(Side(FormCardEnhance.Replace("　HP ", "\nHP "), 12, Color.FromHtml("#ffd874")));
+            if (kind == FormCardKind.Peek && _formPeekNote.Length > 0) _formCardSide.AddChild(Side(_formPeekNote, 13, GoldColor));
+        }
+        else
+            _formCardBody.AddChild(nameRow);
 
-        // ボタン（押して固定した駒だけ）
+        // マイナス（赤）とプラス（青）は要約 1 行ずつ（`story/unit_lines.txt`・無ければ全文の頭 20 字）。全文は「くわしく」の奥。
+        FormCardMinus = Map11UnitLines.Minus(def);
+        FormCardPlus = Map11UnitLines.Plus(def);
+        Label Wrapped(string text, Color color, bool wrap)
+        {
+            Label l = UiKit.Text(text, 12, color);
+            if (wrap) l.AutowrapMode = TextServer.AutowrapMode.Arbitrary; else l.ClipText = true;
+            l.CustomMinimumSize = new Vector2(wrap ? inner - 12 : inner, 0);
+            return l;
+        }
+        if (!_formMore)
+        {
+            if (FormCardMinus.Length > 0) _formCardBody.AddChild(Wrapped("－ " + FormCardMinus, Color.FromHtml("#ff9d93"), false));
+            if (FormCardPlus.Length > 0) _formCardBody.AddChild(Wrapped("＋ " + FormCardPlus, Color.FromHtml("#9cd0ff"), false));
+            if (unit?.Relic is TraitId has) _formCardBody.AddChild(Wrapped("◆ " + RelicCatalog.Info(has).Name, Color.FromHtml("#ffd24a"), false));
+        }
+        else
+        {
+            // 全文（札の大きさは変えない——上の段の立ち絵と入れ替えて、札の中で送る）。
+            var texts = new VBoxContainer();
+            texts.AddThemeConstantOverride("separation", 5);
+            if (def.MinusText.Length > 0) texts.AddChild(Wrapped("－ " + def.MinusText, Color.FromHtml("#ff9d93"), true));
+            if (def.PlusText.Length > 0) texts.AddChild(Wrapped("＋ " + def.PlusText, Color.FromHtml("#9cd0ff"), true));
+            if (unit?.Relic is TraitId held) texts.AddChild(Wrapped("◆ " + RelicLine(held), Color.FromHtml("#ffd24a"), true));
+            FormCardFull = def.MinusText + "\n" + def.PlusText;
+            var scroll = new ScrollContainer { CustomMinimumSize = new Vector2(inner, 136), HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+            scroll.AddChild(texts);
+            _formCardBody.AddChild(scroll);
+        }
+
+        // ボタンの段: 「くわしく ／ たたむ」は、押して固定した駒にだけ出す（触れただけの札には、マウスを載せられない）。
         if (unit is null || !_reform) return;
         var buttons = new HBoxContainer();
         buttons.AddThemeConstantOverride("separation", 6);
         Button Add(string text, Color accent, Action act, string? why = null)
         {
             Button b = UiKit.ActionButton(text, accent);
-            b.CustomMinimumSize = new Vector2(0, 36);
+            b.CustomMinimumSize = new Vector2(0, 32);
             b.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-            b.AddThemeFontSizeOverride("font_size", 15);
+            b.AddThemeFontSizeOverride("font_size", 14);
             b.ClipText = true;
             b.Disabled = why is not null;
             b.TooltipText = why ?? "";
@@ -815,17 +859,30 @@ public partial class Map11Main
         }
         if (target.Relic is TraitId cur && St.CanEquip(target))
             Add("◆ 外す", UiKit.Muted, () => { if (St.UnequipRelic(target)) { ShowToast($"「{RelicCatalog.Info(cur).Name}」を外した", UiKit.Muted, 2.5f); Refresh(); } });
-        if (buttons.GetChildCount() > 0) _formCardBody.AddChild(buttons); else buttons.QueueFree();
+        if (def.MinusText.Length + def.PlusText.Length > 0)
+        {
+            Button more = Add(_formMore ? "たたむ" : "くわしく", UiKit.Faint, () => { _formMore = !_formMore; RefreshFormCard(); });
+            more.SizeFlagsHorizontal = Control.SizeFlags.ShrinkEnd;
+            more.CustomMinimumSize = new Vector2(76, 32);
+            FormMoreButton = more;
+        }
+        _formCardBody.AddChild(buttons);
     }
 
     // =================================================================================
     // 毎フレーム（光の脈・出来事の 1 行・金の札の光・盤の上の輪・敵の旗の中身）
     // =================================================================================
 
+    /// <summary>検証の層（F3）にだけ出す 1 行（第484期 追記 1）: 「活きる」の印の表は仮。遊ぶ画面には出さない。編成の札が出ていないあいだは空。</summary>
+    internal static string FormDebugNote { get; private set; } = "";
+
     private void ProcessForm3D(float delta)
     {
         if (_form is null) return;
         bool shown = _form.Visible && _reform && Form3DOn;
+        FormDebugNote = shown
+            ? $"編成の札: 「活きる」の印は仮の表（`Map11Carry.Users`・{Map11Carry.Users.Sum(kv => kv.Value.Length)} 行・説明文から手で分けた・戦闘では未確認）　要約の文 {Map11UnitLines.Lines.Count} 体（`{Map11UnitLines.File}`）"
+            : "";
         bool ring = shown && _map3d is not null && !CoverShown && _selected >= 0 && _selected < St.Squads.Length && !St.Squads[_selected].Lost && !St.IsLocked(_selected);
         if (_ringForm is not null) _ringForm.Visible = ring;
         if (!shown) { _formGhost.Visible = false; _formFoeTip.Visible = false; FormGoldGlow = false; return; }

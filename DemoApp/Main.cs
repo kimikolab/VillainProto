@@ -237,6 +237,24 @@ public partial class Main : Control
             GetTree().Quit(okT ? 0 : 1);
             return;
         }
+        // 第484期 追記 1: 1 章で使う駒の文の書き出し（`--unit-text-export[=<書き出し先>]`・既定は design/phase484/unit_text_35.md）。画面なし。
+        if (bootArgs.FirstOrDefault(a => a == "--unit-text-export" || a.StartsWith("--unit-text-export=", StringComparison.Ordinal)) is { } exportArg)
+        {
+            bool okU = false;
+            try
+            {
+                string outPath = exportArg.Contains('=') ? exportArg[(exportArg.IndexOf('=') + 1)..] : System.IO.Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", "design", "phase484", "unit_text_35.md");
+                string md = Map11UnitLines.Export();
+                System.IO.File.WriteAllText(outPath, md, new System.Text.UTF8Encoding(false));
+                int count = Map11UnitLines.ChapterUnits().Count;
+                GD.Print($"UNIT_TEXT_EXPORT {count} 体 → {System.IO.Path.GetFullPath(outPath)}");
+                okU = count > 0;
+            }
+            catch (System.Exception ex) { GD.PrintErr(ex.ToString()); }
+            GD.Print($"UNIT_TEXT_EXPORT_COMPLETE ok={okU}");
+            GetTree().Quit(okU ? 0 : 1);
+            return;
+        }
         // 第472期 §1: 弱い 4 軸の診断（`--axis-diag`・design/weights/axis_diag.md を書く・`--axis-diag-quick` は seed 2 ・軸 2 つ）。画面なし。
         if (bootArgs.Contains("--axis-diag", StringComparer.Ordinal) || bootArgs.Contains("--axis-diag-quick", StringComparer.Ordinal))
         {

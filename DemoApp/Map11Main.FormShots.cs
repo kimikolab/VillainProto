@@ -59,9 +59,12 @@ public partial class Map11Main
     }
 
     /// <summary>
-    /// 札の置き方の検査: 札は画面の 40%・駒の札を開いても盤の 50% 以上が見えている・部品どうしが重ならない・画面からはみ出さない・手札が収まる・
+    /// 札の置き方の検査: 札は画面の 40%・駒の札を開いても盤の 55% 以上が見えている（「くわしく」を開いても同じ大きさ）・部品どうしが重ならない・画面からはみ出さない・手札が収まる・
     /// 矢印の語が席や顔に重ならない・語は全角 6 字以内・席を赤や緑で塗っていない。
     /// </summary>
+    /// <summary>札（40%）と駒の札を合わせて、盤を隠してよい割合（第484期 追記 1 で 50% → 45%）。</summary>
+    internal const float FormCoverMax = 0.45f;
+
     private void FormLayoutCheck(string scene, List<string> fails)
     {
         Vector2 view = GetViewport().GetVisibleRect().Size;
@@ -74,7 +77,17 @@ public partial class Map11Main
         GD.Print($"FORM_LAYOUT {scene} 画面 {view.X:F0}x{view.Y:F0} 札 {tray.Position.X:F0},{tray.Position.Y:F0} {tray.Size.X:F0}x{tray.Size.Y:F0}（高さ {tray.Size.Y / view.Y * 100:F1}%）駒の札 {(card.Size.X > 0 ? $"{card.Position.X:F0},{card.Position.Y:F0} {card.Size.X:F0}x{card.Size.Y:F0}" : "—")} "
             + $"隠れている {covered * 100:F1}% 手札 {_formHand.Count} 枚（顔 {_formHand.FaceSize:F0}px・{(_formHand.Fits ? "収まる" : "はみ出す")}）呼ぶカード {_formOffers.Count} 枚 矢印 {_formBoard.Arrows.Count} 本（濃い {_formBoard.Arrows.Count(a => a.Bold)}）語 {string.Join("・", labels.Select(l => l.Text))} 今の編成画面 {(dim ? "出ている" : "出ていない")}");
         if (Math.Abs(tray.Size.Y / view.Y - FormShare) > 0.01f) fails.Add($"{scene}: 札の高さが画面の {tray.Size.Y / view.Y * 100:F1}%（{FormShare * 100:F0}% で固定）");
-        if (covered > 0.5f) fails.Add($"{scene}: 盤の {covered * 100:F1}% が隠れている（50% まで）");
+        if (covered > FormCoverMax) fails.Add($"{scene}: 盤の {covered * 100:F1}% が隠れている（{FormCoverMax * 100:F0}% まで）");
+        // 駒の札の立ち絵: 顔の四角が切れていない・顔の真ん中が札の上半分より上（狙いは上 1／3）。
+        if (card.Size.X > 0 && _formArt.Visible && _formCardTop.Visible && _formArt.Framed)
+        {
+            Rect2 face = _formArt.FaceBox;
+            Vector2 art = _formArt.Size;
+            GD.Print($"FORM_FACE {scene} {FormCardUnit?.Name} 立ち絵 {art.X:F0}x{art.Y:F0} 顔 {face.Position.X:F0},{face.Position.Y:F0} {face.Size.X:F0}x{face.Size.Y:F0}（真ん中は上から {face.GetCenter().Y / art.Y * 100:F0}%）");
+            if (face.Position.Y < -1 || face.Position.X < -1 || face.End.X > art.X + 1 || face.End.Y > art.Y + 1) fails.Add($"{scene}: 駒の札の立ち絵で {FormCardUnit?.Name} の顔が切れている（{face}）");
+            // 顔の真ん中は上 1／3（顔の四角が大きくて 1／3 に置くと上が切れる駒は、切れないいちばん上・体ぜんぶが顔の駒（ムグ）は絵ぜんぶ）。
+            if (face.GetCenter().Y > art.Y * 0.36f && face.Position.Y > art.Y * 0.04f && face.Size.Y < art.Y * 0.6f) fails.Add($"{scene}: 駒の札の立ち絵で {FormCardUnit?.Name} の顔が下にある（上から {face.GetCenter().Y / art.Y * 100:F0}%）");
+        }
         if (dim) fails.Add($"{scene}: 今の編成画面（盤を隠す）が出たまま");
         if (!screen.Grow(1).Encloses(tray)) fails.Add($"{scene}: 札が画面からはみ出す");
         if (card.Size.X > 0 && !screen.Grow(1).Encloses(card)) fails.Add($"{scene}: 駒の札が画面からはみ出す（{card}）");
@@ -309,11 +322,27 @@ public partial class Map11Main
                     UnitDef? shown = FormCardUnit;
                     Req(shown is not null && FormCardRect.Size.X > 0 && FormCardPinned, $"駒の札: 席の駒を押すと開いて固定される（{shown?.Name}）");
                     Req(_formArt.Visible && _formArt.HasArt, "駒の札: 立ち絵が出る");
-                    Req(shown is not null && FormCardPlus == shown.PlusText && FormCardMinus == shown.MinusText && !FormCardPlus.EndsWith("…", StringComparison.Ordinal), $"駒の札: マイナス（{FormCardMinus.Length} 字）とプラス（{FormCardPlus.Length} 字）を切らずに全文");
+                    Req(shown is not null && FormCardPlus == Map11UnitLines.Plus(shown) && FormCardMinus == Map11UnitLines.Minus(shown)
+                        && Map11UnitLines.WidthOf(FormCardPlus) <= Map11UnitLines.MaxWidth && Map11UnitLines.WidthOf(FormCardMinus) <= Map11UnitLines.MaxWidth,
+                        $"駒の札: 要約 1 行ずつ（－「{FormCardMinus}」＋「{FormCardPlus}」・{(Map11UnitLines.Has(shown!) ? "ファイルから" : "ファイルに無い → 全文の頭 20 字")}）");
+                    Req(!FormCardMore && FormMoreButton is not null && FormCardFull.Length == 0, "駒の札: 全文は畳んである（「くわしく」のボタンがある）");
                     Req(FormCardStats.Contains("HP") && FormCardStats.Contains("攻撃") && FormCardStats.Contains("速さ"), $"駒の札: 数値「{FormCardStats}」");
                     Req((St.Stage.Stars.EnhancePrice > 0) == (FormCardEnhance.Contains("→")), $"駒の札: 強化すると何が変わるか「{FormCardEnhance}」");
                     Req((St.Stage.Stars.EnhancePrice > 0) == (FormEnhanceButton is not null), $"駒の札: 強化のボタン（{FormEnhanceButton?.Text ?? "この盤は強化なし"}）");
                     await Shot("駒の札");
+                    // 「くわしく」: 全文が切らずに出る・札の大きさは（ほぼ）変わらない・もう 1 度押すと畳む。
+                    if (FormMoreButton is { } moreButton && shown is not null)
+                    {
+                        Rect2 cardWas = FormCardRect;
+                        await Click(moreButton.GetGlobalRect());
+                        await Away();
+                        Req(FormCardMore && FormCardFull == shown.MinusText + "\n" + shown.PlusText && FormCardPinned, $"駒の札「くわしく」: マイナス（{shown.MinusText.Length} 字）とプラス（{shown.PlusText.Length} 字）を切らずに全文");
+                        Req(FormCardRect.Area <= cardWas.Area * 1.12f, $"駒の札「くわしく」: 札の大きさは変わらない（{cardWas.Size.X:F0}x{cardWas.Size.Y:F0} → {FormCardRect.Size.X:F0}x{FormCardRect.Size.Y:F0}）");
+                        await Shot("駒の札_くわしく");
+                        if (FormMoreButton is { } fold) await Click(fold.GetGlobalRect());
+                        await Away();
+                        Req(!FormCardMore, "駒の札「くわしく」: もう 1 度押すと畳む");
+                    }
                     await Click(_formBoard.SeatRect(0));   // 離す
                     await Away();
                     Req(!Holding && FormCardRect.Size.X == 0, "駒の札: 同じ駒をもう 1 度押すと離れて、札が閉じる");
@@ -409,6 +438,15 @@ public partial class Map11Main
                 // =========================== 呼ぶカード ===========================
                 Req(_formCallBox.Visible && _formOffers.Count == St.Offers.Count && St.Offers.Count > 0, $"呼ぶカード: 候補が並ぶ（{string.Join("・", St.Offers.Select(d => Map11FormHints.ShortName(d.Name)))}・値段 金 {St.RecruitPrice}）");
                 Req(Enumerable.Range(0, _formOffers.Count).All(_formOffers.HasArt), "呼ぶカード: どのカードにも立ち絵");
+                for (int oc = 0; oc < _formOffers.Count; oc++)
+                {
+                    FormPortrait pa = _formOffers.Art(oc)!;
+                    Rect2 face = pa.FaceBox;
+                    string plus = Map11UnitLines.Plus(St.Offers[oc]);
+                    Req(!pa.Framed || (face.Position.Y >= -1 && face.Position.X >= -1 && face.End.X <= pa.Size.X + 1 && (face.GetCenter().Y <= pa.Size.Y * 0.36f || face.Position.Y <= pa.Size.Y * 0.04f || face.Size.Y >= pa.Size.Y * 0.6f) && face.Size.X >= pa.Size.X * 0.30f),
+                        $"呼ぶカード: {St.Offers[oc].Name} は腰から上（顔 {face.Size.X:F0}px ／ カードの絵 {pa.Size.X:F0}x{pa.Size.Y:F0}・真ん中は上から {face.GetCenter().Y / Math.Max(1, pa.Size.Y) * 100:F0}%）");
+                    Req(plus.Length == 0 || _formOffers.PlusFits(oc), $"呼ぶカード: 名前の下に要約のプラス「{string.Join("｜", _formOffers.PlusRows(oc))}」（切れていない）");
+                }
                 Req(St.Offers.Any(d => AxisMarkOf(d).Mark.Length > 0), $"呼ぶカード: 軸の印（{string.Join("", St.Offers.Select(d => AxisMarkOf(d).Mark))}）");
                 if (St.Offers.Count > 0)
                 {
@@ -805,6 +843,30 @@ public partial class Map11Main
                         Compare(shown, $"{FormationRules.SeatNames[from]} の {before[from].Name} → {FormationRules.SeatNames[to]}");
                         St.SwapSeats(0, from, 0, to);
                     }
+            }
+            // ---- (d) 要約の文（`story/unit_lines.txt`・第484期 追記 1）: 読める・知らない id が無い・1 行は全角 24 字まで・無い駒は全文の頭 20 字 ----
+            {
+                string path = "res://" + Map11UnitLines.File;
+                var errs = new List<string>();
+                var read = Godot.FileAccess.FileExists(path) ? Map11UnitLines.Parse(Godot.FileAccess.GetFileAsString(path), errs) : null;
+                if (read is null) fails.Add($"(d) 要約のファイルが無い（{path}）");
+                foreach (string e in errs) fails.Add("(d) " + e);
+                var chapter = Map11UnitLines.ChapterUnits();
+                GD.Print($"FORM_RELATION (d) 要約のファイル {read?.Count ?? 0} 体（1 章で使う {chapter.Count} 体のうち {chapter.Count(u => read is not null && read.ContainsKey(u.Def.Id))} 体）・読めない行 {errs.Count}");
+                // 読み口そのもの: 書いた駒は書いた文・片方だけ書いた駒は残りが全文の頭・書いていない駒は両方とも全文の頭・長い行と知らない id は落ちる。
+                UnitDef a = chapter[0].Def, b = chapter[1].Def, c = chapter[2].Def;
+                var probeErrs = new List<string>();
+                var probe = Map11UnitLines.Parse($"// 試し\n{a.Id}｜遅い｜硬い\n\n{b.Id}｜｜隣を守る\nnobody｜あ｜い\n{c.Id}｜{new string('あ', Map11UnitLines.MaxWidth + 1)}｜い\n{a.Id}｜二度目｜二度目\n形が違う行", probeErrs);
+                bool readOk = Map11UnitLines.Pick(a, true, probe) == "遅い" && Map11UnitLines.Pick(a, false, probe) == "硬い"
+                    && Map11UnitLines.Pick(b, true, probe) == Map11FormHints.Short20(b.MinusText) && Map11UnitLines.Pick(b, false, probe) == "隣を守る"
+                    && probeErrs.Count == 4;
+                UnitDef free = chapter.Select(u => u.Def).First(d => d.Id != a.Id && d.Id != b.Id && d.Id != c.Id);
+                readOk &= Map11UnitLines.Pick(free, false, probe) == Map11FormHints.Short20(free.PlusText);
+                GD.Print($"FORM_RELATION (d) 読み口の試し: {(readOk ? "○" : "×")}（落とした行 {probeErrs.Count}: {string.Join(" ／ ", probeErrs)}）");
+                if (!readOk) fails.Add("(d) 要約の読み口の試しが合わない");
+                foreach ((UnitDef d, _) in chapter)
+                    foreach (string line in new[] { Map11UnitLines.Minus(d), Map11UnitLines.Plus(d) })
+                        if (Map11UnitLines.WidthOf(line) > Map11UnitLines.MaxWidth) fails.Add($"(d) {d.Name} の 1 行が全角 {Map11UnitLines.MaxWidth} 字を超える: {line}");
             }
             var missed = UnitCatalog.All.Where(d => !seen.Contains(d.Id)).Select(d => d.Name).ToList();
             if (missed.Count > 0) fails.Add($"(c) 1 度も持たれなかった駒: {string.Join("・", missed)}");

@@ -466,8 +466,10 @@ public partial class FormSquadList : Control
 /// <summary>仲間を呼ぶ候補の縦長のカード（立ち絵の上半身・名前・軸の印・値段）。金が足りないカードは暗く。</summary>
 public partial class FormCallCards : Control
 {
-    public readonly record struct Card(UnitDef Def, string Name, string Price, bool Can, string Tag, Color TagColor);
+    public readonly record struct Card(UnitDef Def, string Name, string Price, bool Can, string Tag, Color TagColor, string Plus = "");
 
+    /// <summary>カードの下の字の段の高さ（名前 ・ 要約のプラス（2 段まで）・値段）。</summary>
+    private const float Foot = 76;
     private List<Card> _cards = new();
     private readonly List<FormPortrait> _arts = new();
     private readonly Control _over = new() { MouseFilter = MouseFilterEnum.Ignore };
@@ -497,6 +499,28 @@ public partial class FormCallCards : Control
         return -1;
     }
 
+    /// <summary>要約のプラスを、カードの幅で 2 段までに折ったもの（検査も読む）。</summary>
+    internal List<string> PlusRows(int i)
+    {
+        var rows = new List<string>();
+        if (i < 0 || i >= _cards.Count || _cards[i].Plus.Length == 0) return rows;
+        Font font = SeatLinks.LabelFont;
+        float room = CardW - 8;
+        string rest = _cards[i].Plus;
+        while (rest.Length > 0 && rows.Count < 2)
+        {
+            int n = rest.Length;
+            while (n > 1 && font.GetStringSize(rest[..n], HorizontalAlignment.Left, -1, 11).X > room) n--;
+            rows.Add(rest[..n]);
+            rest = rest[n..];
+        }
+        if (rest.Length > 0) rows[^1] = rows[^1][..^1] + "…";
+        return rows;
+    }
+    /// <summary>折った要約が、切れずに全部入ったか。</summary>
+    internal bool PlusFits(int i) => string.Concat(PlusRows(i)) == (i >= 0 && i < _cards.Count ? _cards[i].Plus : "");
+    internal FormPortrait? Art(int i) => i >= 0 && i < _arts.Count ? _arts[i] : null;
+
     internal void Hover(int index) { if (_hover == index) return; _hover = index; _over.QueueRedraw(); }
 
     internal void Set(List<Card> cards)
@@ -506,7 +530,7 @@ public partial class FormCallCards : Control
         _arts.Clear();
         foreach (Card c in cards)
         {
-            var art = new FormPortrait { Wide = 3.0f };
+            var art = new FormPortrait { Wide = 2.0f };   // 腰から上（顔が大きく見える）
             art.SetUnit(c.Def);
             art.Modulate = c.Can ? Colors.White : new Color(0.42f, 0.42f, 0.45f);
             AddChild(art);
@@ -522,7 +546,7 @@ public partial class FormCallCards : Control
         {
             Rect2 c = CardLocal(i);
             _arts[i].Position = c.Position + new Vector2(3, 3);
-            _arts[i].Size = new Vector2(Math.Max(1, c.Size.X - 6), Math.Max(1, c.Size.Y - 46));
+            _arts[i].Size = new Vector2(Math.Max(1, c.Size.X - 6), Math.Max(1, c.Size.Y - Foot));
         }
         QueueRedraw();
         _over.QueueRedraw();
@@ -549,7 +573,11 @@ public partial class FormCallCards : Control
             Color edge = !c.Can ? new Color(0.30f, 0.32f, 0.35f) : i == _hover ? Color.FromHtml("#fff1c4") : Color.FromHtml("#bea16a");
             _over.DrawRect(r, edge, false, i == _hover && c.Can ? 2.5f : 1.5f);
             Color ink = c.Can ? UiKit.Ink : new Color(0.55f, 0.55f, 0.58f);
-            _over.DrawString(font, new Vector2(r.Position.X, r.End.Y - 26), c.Name, HorizontalAlignment.Center, r.Size.X, 15, ink);
+            _over.DrawString(font, new Vector2(r.Position.X, r.End.Y - Foot + 17), c.Name, HorizontalAlignment.Center, r.Size.X, 15, ink);
+            // 要約のプラス 1 行（全角 24 字まで）。カードが狭いので 2 段に折る——字は 11px。
+            var rows = PlusRows(i);
+            for (int k = 0; k < rows.Count; k++)
+                _over.DrawString(font, new Vector2(r.Position.X + 4, r.End.Y - Foot + 33 + k * 14), rows[k], HorizontalAlignment.Center, r.Size.X - 8, 11, c.Can ? Color.FromHtml("#9cd0ff") : new Color(0.45f, 0.5f, 0.56f));
             _over.DrawString(font, new Vector2(r.Position.X, r.End.Y - 7), c.Price, HorizontalAlignment.Center, r.Size.X, 15, c.Can ? Color.FromHtml("#ffd874") : new Color(0.55f, 0.5f, 0.4f));
             if (c.Tag.Length > 0)
             {
@@ -562,28 +590,37 @@ public partial class FormCallCards : Control
     }
 }
 
-/// <summary>立ち絵。顔が上の 1／4 あたりに来るように切り出して描く（絵には書き込まない）。</summary>
+/// <summary>
+/// 立ち絵。顔の位置を顔のアイコンの切り出し表（`UnitFaceIcon.FrameOf`）から引き、顔の真ん中が札の上 1／3 に来るように切り出して描く（絵には書き込まない）。
+/// 表は立ち姿の絵（`assets/portraits/<id>.png`）の構図なので、絵もそれを先に使う（第484期 追記 1——前は戦闘の絵に同じ表を当てて、顔が切れる駒があった）。
+/// </summary>
 public partial class FormPortrait : Control
 {
     private Texture2D? _tex;
     private Vector3 _frame;
+    private bool _framed;
     /// <summary>切り出す幅（顔の四角の何倍か・小さいほど顔に寄る）。</summary>
-    internal float Wide = 2.6f;
+    internal float Wide = 2.1f;
 
     public FormPortrait() { MouseFilter = MouseFilterEnum.Ignore; ClipContents = true; }
 
     internal bool HasArt => _tex is not null;
+    /// <summary>立ち姿の絵の下に敷く台紙（絵の背景の灰色に合わせた色）。</summary>
+    private static readonly Color Backing = Color.FromHtml("#d6d5d8");
 
     internal void SetUnit(UnitDef? def)
     {
         _tex = null;
         Material = null;
+        _framed = false;
         if (def is not null)
         {
             try
             {
-                _tex = UiKit.HasCustomBattlePortrait(def.Id) ? UiKit.BattlePortrait(null!, def.Id) : UiKit.HasCustomPortrait(def.Id) ? UiKit.Portrait(null!, def.Id) : null;
-                if (_tex is not null) Material = UiKit.PortraitCanvasMaterial(def.Id);
+                // 立ち姿の絵は背景つき（灰色）と透けた背景が混ざっている。色の差で抜くと、肌の淡い駒（ネル・ヴェル）の顔まで抜けるので抜かない——
+                // 絵の背景と同じ淡い灰色の台紙を敷いて、どの駒も同じ見え方にする。
+                if (UiKit.HasCustomPortrait(def.Id)) { _tex = UiKit.Portrait(null!, def.Id); _framed = true; }
+                else if (UiKit.HasCustomBattlePortrait(def.Id)) { _tex = UiKit.BattlePortrait(null!, def.Id); Material = UiKit.PortraitCanvasMaterial(def.Id); }
             }
             catch (Exception) { _tex = null; }
             _frame = UnitFaceIcon.FrameOf(def.Id);
@@ -596,14 +633,36 @@ public partial class FormPortrait : Control
         if (what == NotificationResized) QueueRedraw();
     }
 
+    /// <summary>絵のどこを切り出すか（絵の px）。</summary>
+    private Rect2 Region()
+    {
+        float tw = _tex!.GetWidth(), th = _tex.GetHeight();
+        float w = Math.Min(tw, tw * _frame.Z * Wide), h = w * Size.Y / Size.X;
+        if (h > th) { h = th; w = h * Size.X / Size.Y; }
+        // 顔の真ん中が、札の上から 1／3。顔の四角が上に切れるなら、切れない所まで下げる。
+        float face = tw * _frame.Z, up = Math.Max(h / 3f, face / 2f + h * 0.02f);
+        float x = Math.Clamp(tw * _frame.X - w / 2, 0, tw - w), y = Math.Clamp(th * _frame.Y - up, 0, th - h);
+        return new Rect2(x, y, w, h);
+    }
+
+    /// <summary>顔の四角が、札の中のどこに来るか（札の px・検査が「顔が切れていない・上 1／3 にある」を見る）。絵が無ければ空。</summary>
+    internal Rect2 FaceBox
+    {
+        get
+        {
+            if (_tex is null || Size.X < 2 || Size.Y < 2) return default;
+            Rect2 r = Region();
+            float tw = _tex.GetWidth(), th = _tex.GetHeight(), k = Size.X / r.Size.X, side = tw * _frame.Z * k;
+            return new Rect2((tw * _frame.X - r.Position.X) * k - side / 2, (th * _frame.Y - r.Position.Y) * k - side / 2, side, side);
+        }
+    }
+    /// <summary>顔の位置を表から引けた絵か（戦闘の絵しか無い駒は引けない）。</summary>
+    internal bool Framed => _framed;
+
     public override void _Draw()
     {
         if (_tex is null || Size.X < 2 || Size.Y < 2) return;
-        float tw = _tex.GetWidth(), th = _tex.GetHeight();
-        // 顔の四角（幅の _frame.Z）の Wide 倍の幅を切り出す。顔の真ん中が、札の上から 30% に来るように。
-        float w = Math.Min(tw, tw * _frame.Z * Wide), h = w * Size.Y / Size.X;
-        if (h > th) { h = th; w = h * Size.X / Size.Y; }
-        float x = Math.Clamp(tw * _frame.X - w / 2, 0, tw - w), y = Math.Clamp(th * _frame.Y - h * 0.30f, 0, th - h);
-        DrawTextureRectRegion(_tex, new Rect2(Vector2.Zero, Size), new Rect2(x, y, w, h));
+        if (_framed) DrawRect(new Rect2(Vector2.Zero, Size), Backing);
+        DrawTextureRectRegion(_tex, new Rect2(Vector2.Zero, Size), Region());
     }
 }

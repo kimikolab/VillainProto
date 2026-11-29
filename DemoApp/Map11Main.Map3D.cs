@@ -160,6 +160,8 @@ public partial class Map3DDebugLayer : CanvasLayer
                 + "\nT／G 傾き　Y／H 高さ　U／J 画角　Home 視点を戻す";
         // 第476期: 結果の窓から外した検証の数（部分点・生存枚数の 2 通りの数え方）。
         _text.Text += $"\n抜いた敵部隊 {st.ClearedCount} / {st.Stage.TotalNodes}（部分点 {st.Partial():F2}）　盤上に残った枚数 {Map11Session.AliveOnMap} ／ 未出撃を含む {Map11Session.AliveIncludingReserve}";
+        // 第484期 追記 1: 編成の札の「活きる」の印は仮の表から出ている——遊ぶ画面には書かず、ここにだけ書く。
+        if (Map11Main.FormDebugNote.Length > 0) _text.Text += "\n" + Map11Main.FormDebugNote;
         if (_stage is not null)
             _text.Text += $"\n素材の部品 {_stage.PartCount} 個（{_stage.UsedParts.Count} 種）　光 夕日 {Map3DStage.SunEnergy:F2}　環境 {Map3DStage.AmbientEnergy:F2}";
     }

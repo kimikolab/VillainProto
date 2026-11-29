@@ -2294,6 +2294,8 @@ public partial class Map11Main : Node3D
     /// </summary>
     private void NoteRelationChange(List<string> before)
     {
+        // 第484期 追記 1: 3D の編成の札では出さない——関係は矢印が見せていて、同じことを字で言うだけの 1 行だった（2D の編成画面はそのまま）。
+        if (Form3DOn && _reform) return;
         var after = RelationKeys();
         var added = after.Where(x => !before.Contains(x)).ToList();
         var gone = before.Where(x => !after.Contains(x)).ToList();
