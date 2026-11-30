@@ -532,6 +532,9 @@ public partial class FormCallCards : Control
 
     internal void Hover(int index) { if (_hover == index) return; _hover = index; _over.QueueRedraw(); }
 
+    /// <summary>呼ぶカードの立ち絵で、頭の幅が占める割合（指示は 45% 以上・第484期 追記 3）。</summary>
+    internal const float HeadShare = 0.48f;
+
     internal void Set(List<Card> cards)
     {
         _cards = cards;
@@ -539,7 +542,7 @@ public partial class FormCallCards : Control
         _arts.Clear();
         foreach (Card c in cards)
         {
-            var art = new FormPortrait { Wide = 2.0f };   // 腰から上（顔が大きく見える）
+            var art = new FormPortrait { Wide = 2.0f, HeadFill = HeadShare };   // 頭の幅がカードの絵の幅の 48%（人の形でない駒は体ぜんぶ）
             art.SetUnit(c.Def);
             art.Modulate = c.Can ? Colors.White : new Color(0.42f, 0.42f, 0.45f);
             AddChild(art);
@@ -705,6 +708,36 @@ public partial class FormPortrait : Control
     private bool _framed;
     /// <summary>切り出す幅（顔の四角の何倍か・小さいほど顔に寄る）。</summary>
     internal float Wide = 2.1f;
+    /// <summary>
+    /// 0 より大きければ「頭の幅が、絵の幅のこの割合になる」ように寄せる（呼ぶカード・第484期 追記 3）。`Wide` より先に効く。
+    /// 人の形でない駒（`NoHead`）には効かない——`Wide` のまま。
+    /// </summary>
+    internal float HeadFill;
+    /// <summary>
+    /// 顔のアイコンの四角（`UnitFaceIcon.FrameOf` の Z）のうち、頭（髪まで・帽子や耳や角は入れない）が占める幅の割合。見比べの絵から目で測った値。
+    /// 表に無い駒は <see cref="HeadOfBoxDefault"/>。
+    /// </summary>
+    private static readonly Dictionary<string, float> HeadOfBox = new(StringComparer.Ordinal)
+    {
+        ["rica"] = .55f, ["dolga"] = .47f, ["gan"] = .55f, ["lili"] = .51f, ["mudo"] = .72f, ["vel"] = .34f, ["doha"] = .42f,
+        ["tome"] = .41f, ["nel"] = .41f, ["shiga"] = .46f, ["kugu"] = .45f, ["tou"] = .55f, ["som"] = .46f, ["borg"] = .46f,
+        ["hota"] = .35f, ["hiyo"] = .50f, ["hane"] = .50f, ["yomi"] = .45f, ["basa"] = .50f, ["hisa"] = .46f, ["gald"] = .41f,
+        ["zan"] = .51f, ["nomi"] = .51f, ["utsu"] = .48f, ["wata"] = .48f, ["sid"] = .37f, ["hibi"] = .40f, ["tsugi"] = .52f,
+        ["gare"] = .51f, ["sasa"] = .56f, ["hagi"] = .50f,
+    };
+    private const float HeadOfBoxDefault = .46f;
+    /// <summary>頭に寄せるときの真ん中のずらし（切り出す幅に対する割合・右と下が正）。顔のアイコンの表の真ん中が顔からずれている駒だけ（見比べの絵から目で）。</summary>
+    private static readonly Dictionary<string, Vector2> HeadShift = new(StringComparer.Ordinal)
+    {
+        ["vel"] = new(-.18f, 0), ["hibi"] = new(-.18f, 0), ["sid"] = new(-.12f, 0), ["doha"] = new(-.08f, 0), ["mudo"] = new(.14f, -.10f),
+    };
+    /// <summary>人の形でない駒（体ぜんぶを見せる・頭に寄せない）。</summary>
+    internal static readonly HashSet<string> NoHead = new(StringComparer.Ordinal) { "mug", "zoto", "guza", "vio", "spore" };
+    private string _id = "";
+    /// <summary>頭に寄せて切っているか。</summary>
+    internal bool HeadMode => HeadFill > 0 && _framed && !NoHead.Contains(_id);
+    /// <summary>頭の幅（絵の px）。</summary>
+    private float HeadPx => _tex!.GetWidth() * _frame.Z * HeadOfBox.GetValueOrDefault(_id, HeadOfBoxDefault);
 
     public FormPortrait() { MouseFilter = MouseFilterEnum.Ignore; ClipContents = true; }
 
@@ -717,6 +750,7 @@ public partial class FormPortrait : Control
         _tex = null;
         Material = null;
         _framed = false;
+        _id = def?.Id ?? "";
         if (def is not null)
         {
             try
@@ -741,6 +775,14 @@ public partial class FormPortrait : Control
     private Rect2 Region()
     {
         float tw = _tex!.GetWidth(), th = _tex.GetHeight();
+        if (HeadMode)
+        {
+            // 頭の幅が絵の幅の HeadFill。頭の真ん中は上から 45%（頭の上に半分ほどの空き——帽子・耳・角は切れてよい）。
+            float hw = Math.Min(tw, HeadPx / HeadFill), hh = hw * Size.Y / Size.X;
+            if (hh > th) { hh = th; hw = hh * Size.X / Size.Y; }
+            Vector2 shift = HeadShift.GetValueOrDefault(_id);
+            return new Rect2(Math.Clamp(tw * _frame.X + shift.X * hw - hw / 2, 0, tw - hw), Math.Clamp(th * _frame.Y + shift.Y * hw - hh * 0.45f, 0, th - hh), hw, hh);
+        }
         float w = Math.Min(tw, tw * _frame.Z * Wide), h = w * Size.Y / Size.X;
         if (h > th) { h = th; w = h * Size.X / Size.Y; }
         // 顔の真ん中が、札の上から 1／3。顔の四角が上に切れるなら、切れない所まで下げる。
@@ -756,8 +798,9 @@ public partial class FormPortrait : Control
         {
             if (_tex is null || Size.X < 2 || Size.Y < 2) return default;
             Rect2 r = Region();
-            float tw = _tex.GetWidth(), th = _tex.GetHeight(), k = Size.X / r.Size.X, side = tw * _frame.Z * k;
-            return new Rect2((tw * _frame.X - r.Position.X) * k - side / 2, (th * _frame.Y - r.Position.Y) * k - side / 2, side, side);
+            float tw = _tex.GetWidth(), th = _tex.GetHeight(), k = Size.X / r.Size.X, side = (HeadMode ? HeadPx : tw * _frame.Z) * k;
+            Vector2 shift = HeadMode ? HeadShift.GetValueOrDefault(_id) * r.Size.X : Vector2.Zero;
+            return new Rect2((tw * _frame.X + shift.X - r.Position.X) * k - side / 2, (th * _frame.Y + shift.Y - r.Position.Y) * k - side / 2, side, side);
         }
     }
     /// <summary>顔の位置を表から引けた絵か（戦闘の絵しか無い駒は引けない）。</summary>

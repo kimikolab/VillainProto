@@ -44,12 +44,16 @@ public static class Map11FormHints
     // 文（すべて仮・表示だけ）
     // ---------------------------------------------------------------------------------
 
-    /// <summary>駒の短い名前（「見境なしのミサ」→「ミサ」・「廃棄聖騎士ガルド」は後ろ 4 字）。札の下の名前に使う。</summary>
+    /// <summary>
+    /// 駒の短い名前 ＝ 二つ名を付けない名前（「見境なしのミサ」→「ミサ」・「廃棄聖騎士ガルド」→「ガルド」・「墓守リィカ」→「リィカ」）。
+    /// 名前の終わりのカタカナの並びを引く（第484期 追記 3——前は「の」の後ろ ／ 後ろ 4 字で切っていて「士ガルド」「巨兵ドルガ」が出た）。
+    /// 呼ぶカード・手札・セリフの話し手に使う。二つ名つきの名前は駒の札と会話の画面だけ。カタカナで終わらない名前はそのまま。
+    /// </summary>
     public static string ShortName(string name)
     {
-        int cut = name.LastIndexOf('の');
-        string s = cut >= 0 && cut < name.Length - 1 ? name[(cut + 1)..] : name;
-        return s.Length > 5 ? s[^4..] : s;
+        int tail = name.Length;
+        while (tail > 0 && (name[tail - 1] is >= 'ァ' and <= 'ヶ' || name[tail - 1] == 'ー')) tail--;
+        return tail < name.Length ? name[tail..] : name;
     }
 
     /// <summary>1 行（全角 20 字まで）に切る——レリックの札の 1 行にだけ使う（駒の札は第484期から全文）。</summary>

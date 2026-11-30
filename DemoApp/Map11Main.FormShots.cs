@@ -209,6 +209,11 @@ public partial class Map11Main
             var plusRows = calls[i].PlusRows(0);
             bool fits = calls[i].PlusFits(0);
             if (a.Length > 0 || b.Length > 0) { cutFaces++; fails.Add($"{d.Name}: {a} {b}"); }
+            float share = call.FaceBox.Size.X / Math.Max(1, call.Size.X);
+            if (call.HeadMode && share < 0.45f) fails.Add($"{d.Name}: 呼ぶカードの頭の幅が {share * 100:F0}%（45% 以上）");
+            if (call.HeadMode != !FormPortrait.NoHead.Contains(d.Id)) fails.Add($"{d.Name}: 呼ぶカードの寄せ方が違う");
+            if (Map11FormHints.ShortName(d.Name).Length > 5 || d.Name.Length > Map11FormHints.ShortName(d.Name).Length && !d.Name.EndsWith(Map11FormHints.ShortName(d.Name), StringComparison.Ordinal)) fails.Add($"{d.Name}: 短い名前が変");
+            GD.Print($"FORM_PORTRAIT_CALL {d.Id} 短い名前「{Map11FormHints.ShortName(d.Name)}」 頭の幅 {share * 100:F0}%{(call.HeadMode ? "" : "（人の形でない・体ぜんぶ）")}");
             if (!fits) { dots++; fails.Add($"{d.Name}: 呼ぶカードのプラスが 2 段に入らない「{string.Join("｜", plusRows)}」"); }
             GD.Print($"FORM_PORTRAIT {d.Id} {d.Name} 背景を抜いた={(FormPortraitCut.CutIds.Contains(d.Id) ? "○" : "—")} 顔={(a.Length + b.Length == 0 ? "○" : "×")} プラス {plusRows.Count} 段{(fits ? "" : "（…）")}「{string.Join("｜", plusRows)}」 要約={(Map11UnitLines.Has(d) ? "ファイル" : "頭 20 字")}");
         }
@@ -515,8 +520,8 @@ public partial class Map11Main
                     FormPortrait pa = _formOffers.Art(oc)!;
                     Rect2 face = pa.FaceBox;
                     string plus = Map11UnitLines.Plus(St.Offers[oc]);
-                    Req(!pa.Framed || (face.Position.Y >= -1 && face.Position.X >= -1 && face.End.X <= pa.Size.X + 1 && (face.GetCenter().Y <= pa.Size.Y * 0.36f || face.Position.Y <= pa.Size.Y * 0.04f || face.Size.Y >= pa.Size.Y * 0.6f) && face.Size.X >= pa.Size.X * 0.30f),
-                        $"呼ぶカード: {St.Offers[oc].Name} は腰から上（顔 {face.Size.X:F0}px ／ カードの絵 {pa.Size.X:F0}x{pa.Size.Y:F0}・真ん中は上から {face.GetCenter().Y / Math.Max(1, pa.Size.Y) * 100:F0}%）");
+                    Req(!pa.Framed || (face.Position.Y >= -1 && face.Position.X >= -1 && face.End.X <= pa.Size.X + 1 && face.GetCenter().Y <= pa.Size.Y * 0.5f && (!pa.HeadMode || face.Size.X >= pa.Size.X * 0.45f)),
+                        $"呼ぶカード: {St.Offers[oc].Name} は{(pa.HeadMode ? "頭の幅がカードの 45% 以上" : "体ぜんぶ（人の形でない）")}（頭 {face.Size.X:F0}px ／ カードの絵 {pa.Size.X:F0}x{pa.Size.Y:F0}・真ん中は上から {face.GetCenter().Y / Math.Max(1, pa.Size.Y) * 100:F0}%）");
                     Req(plus.Length == 0 || _formOffers.PlusFits(oc), $"呼ぶカード: 名前の下に要約のプラス「{string.Join("｜", _formOffers.PlusRows(oc))}」（切れていない）");
                 }
                 Req(St.Offers.Any(d => AxisMarkOf(d).Mark.Length > 0), $"呼ぶカード: 軸の印（{string.Join("", St.Offers.Select(d => AxisMarkOf(d).Mark))}）");
