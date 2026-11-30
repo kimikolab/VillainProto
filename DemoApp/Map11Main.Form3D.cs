@@ -62,7 +62,7 @@ public partial class Map11Main
     private Button _formTabRelic = null!, _formDefault = null!, _formGo = null!, _formReroll = null!, _formSlot = null!, _formSortButton = null!;
     private readonly List<int> _formHandMap = new();
     private int _formTab, _formFallen = -1, _formGoldLast, _formFrames, _formSort, _formPreview = -1, _formHoverSeat = -1;
-    private bool _formSpent, _formWasShown, _formPressed, _formDragLive, _formReleaseOnUp;
+    private bool _formSpent, _formWasShown, _formPressed, _formDragLive;
     private Vector2 _formPressAt, _formMouseAt;
     private UnitDef? _formPeek;
     private string _formPeekNote = "", _formSayKey = "", _formFlowKey = "";
@@ -80,13 +80,33 @@ public partial class Map11Main
     internal string FormSayText => _formSay.SelfModulate.A > 0 ? _formSay.Text : "";
     internal string FormSayKey => _formSayKey;
     private Rect2 Scaled(Rect2 r) => new(r.Position * _uiScale, r.Size * _uiScale);
-    private static readonly string[] FormSortNames = { "呼んだ順", "☆の順", "名前の順" };
+    private static readonly string[] FormSortNames = { "呼んだ順", "☆の順", "名前の順", "役割の順" };
 
     private static readonly Dictionary<string, (string Mark, string Color)> AxisMarks = new(StringComparer.Ordinal)
     {
         ["燃焼"] = ("燃", "#ff9a55"), ["毒"] = ("毒", "#ce83ff"), ["感電"] = ("電", "#ffe27a"), ["呪い"] = ("呪", "#bf91f3"), ["移動"] = ("移", "#8fd3ff"),
         ["標"] = ("標", "#ff766b"), ["生贄"] = ("贄", "#c9c9c9"), ["破片"] = ("片", "#9fe0d0"), ["自傷"] = ("傷", "#ef6f91"), ["手番"] = ("番", "#f1c96b"),
     };
+
+    /// <summary>
+    /// 役割の印（第484期 追記 4）: 駒のタグ（`UnitDef.Tags`）の後ろの語（`UnitTags.Roles`）を 1 字と色にする。**新しい表ではない**——語は `UnitTags` のまま、ここは見せ方だけ。
+    /// 軸の印は丸・役割の印は四角（形で分ける）。
+    /// </summary>
+    internal static readonly Dictionary<string, (string Mark, string Color)> RoleMarks = new(StringComparer.Ordinal)
+    {
+        ["タンク"] = ("盾", "#8fb4d9"), ["アタッカー"] = ("攻", "#ff8f7a"), ["サポート"] = ("援", "#f1c96b"),
+        ["ヒーラー"] = ("癒", "#8fe0a8"), ["付与"] = ("付", "#c9a0f0"), ["活用"] = ("活", "#7fd6d6"),
+    };
+
+    /// <summary>役割の語（駒のタグのうち役割の語・無ければ空）。</summary>
+    internal static string RoleOf(UnitDef d) => d.Tags.FirstOrDefault(t => RoleMarks.ContainsKey(t)) ?? "";
+    /// <summary>役割の印（1 字・色）。役割の無い駒は空。</summary>
+    internal static (string Mark, Color Color) RoleMarkOf(UnitDef d)
+        => RoleMarks.TryGetValue(RoleOf(d), out var m) ? (m.Mark, Color.FromHtml(m.Color)) : ("", Colors.White);
+    /// <summary>印に触れると出る 1 行（「アタッカー: 殴って削る」）。</summary>
+    internal static string TagTip(string tag) => tag.Length == 0 ? "" : UnitTags.LineOf(tag) is { Length: > 0 } l ? $"{tag}: {l}" : tag;
+    /// <summary>役割の順（並び替え）: `UnitTags.Roles` の並び・役割の無い駒は後ろ。</summary>
+    private static int RoleRank(UnitDef d) { int i = Array.IndexOf(UnitTags.Roles, RoleOf(d)); return i < 0 ? 99 : i; }
 
     /// <summary>軸の印（駒のタグの最初の軸・無ければ空）。</summary>
     private static (string Mark, Color Color) AxisMarkOf(UnitDef d)
@@ -117,6 +137,8 @@ public partial class Map11Main
         _formPanel.OffsetLeft = _formPanel.OffsetRight = _formPanel.OffsetTop = _formPanel.OffsetBottom = 0;
         _form.AddChild(_formPanel);
 
+        // 札の何も無い所を押すと、選んでいる駒を外す（第484期 追記 4）。
+        _formPanel.GuiInput += e => { if (e is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } && _reform && !St.Finished) FormDeselect(); };
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 14);
         _formPanel.AddChild(row);
@@ -313,6 +335,63 @@ public partial class Map11Main
     /// <summary>手札の駒の、並びの中の番号（検査と遊ぶ口が押す場所を引く）。</summary>
     internal int FormHandShown(UnitState u) => _formHandMap.IndexOf(St.Bench.IndexOf(u));
 
+    // 第484期 追記 4: **押す ＝ 選ぶだけ・動かす ＝ ドラッグだけ**。
+    //   押して離す（引かない）: その駒を選ぶ（駒の札が固定で出る・その駒の矢印が濃い）。選んでいる駒をもう 1 度 ／ 何も無い所 ＝ 外す。置く・入れ替える・下げるは起きない。
+    //   押して引く（12 px より先）: その駒を持つ。離した所が 席 ＝ 置く ／ 入れ替える・手札 ＝ 下げる ／ 入れ替える・隊の一覧の丸 ＝ その隊の席へ。どこでもなければ何もしない。
+    //   レリックを持っているあいだだけは、押した駒に持たせる（前と同じ）。
+    // 「選んでいる駒」は前の「つまんでいる駒」と同じ変数（`_holdSquad` ／ `_holdSlot` ／ `_holdBench`）——駒の札とボタンはそのまま読む。
+    private int _formPressSeat = -1, _formPressHand = -1;
+
+    /// <summary>押した駒を選ぶ（置かない）。同じ駒なら外す。</summary>
+    private void FormSelectSeat(int slot)
+    {
+        bool same = _holdSlot == slot && _holdSquad == _selected && _holdRelic is null;
+        ClearHold();
+        _formFallen = -1; _formPeek = null; _formPreview = -1;
+        if (!same && slot >= 0 && St.UnitAt(_selected, slot) is not null) { _holdSquad = _selected; _holdSlot = slot; _squadPick = slot; }
+        Refresh();
+    }
+
+    private void FormSelectHand(int index)
+    {
+        _formPeek = null; _formPreview = -1;
+        if (index >= St.Bench.Count) { FormHandDown(index); return; }   // 倒れた駒は選ぶだけ（前と同じ）
+        bool same = _holdBench == index && _holdRelic is null;
+        ClearHold();
+        _formFallen = -1;
+        if (!same && index >= 0) _holdBench = index;
+        Refresh();
+    }
+
+    /// <summary>選んでいるものを外す（何も無い所を押した）。</summary>
+    private void FormDeselect()
+    {
+        if (!Holding && _holdRelic is null && _formFallen < 0) return;
+        ClearHold(); _formFallen = -1; _formPreview = -1;
+        Refresh();
+    }
+
+    /// <summary>引き始めた: 押した駒を持つ（選んでいる駒が別でも、押した駒に替える）。動かせない駒なら持たない。</summary>
+    private bool FormDragStart()
+    {
+        if (_holdRelic is not null) return false;
+        if (_formPressSeat >= 0)
+        {
+            if (!St.CanReform(_selected) || St.PickUp(_selected, _formPressSeat) is null) return false;
+            ClearHold(); _formFallen = -1; _formPeek = null;
+            _holdSquad = _selected; _holdSlot = _formPressSeat; _squadPick = _formPressSeat;
+        }
+        else if (_formPressHand >= 0 && _formPressHand < St.Bench.Count)
+        {
+            ClearHold(); _formFallen = -1; _formPeek = null;
+            _holdBench = _formPressHand;
+        }
+        else return false;
+        _formDragLive = true;
+        Refresh();
+        return true;
+    }
+
     private void FormInput(InputEvent e, bool board)
     {
         if (!_reform || St.Finished) return;
@@ -322,38 +401,43 @@ public partial class Map11Main
         {
             if (mb.Pressed)
             {
-                _formPressed = true; _formDragLive = _formReleaseOnUp = false; _formPressAt = mb.GlobalPosition;
-                if (board)
+                _formPressed = true; _formDragLive = false; _formPressAt = mb.GlobalPosition;
+                _formPressSeat = board ? _formBoard.SlotAt(mb.Position) : -1;
+                _formPressHand = board ? -1 : FormHandIndex(_formHand.IndexAt(mb.Position));
+                if (_holdRelic is not null)
                 {
-                    int slot = _formBoard.SlotAt(mb.Position);
-                    // もう持っている駒を押した: すぐには離さない（そのまま引けるように）。引かずに指を離したら離す。
-                    if (slot >= 0 && _holdRelic is null && !_enhancedHold && _holdSlot == slot && _holdSquad == _selected) _formReleaseOnUp = true;
-                    else if (slot >= 0) FormSeatDown(slot);
-                }
-                else
-                {
-                    int index = FormHandIndex(_formHand.IndexAt(mb.Position));
-                    if (index >= 0 && _holdRelic is null && !_enhancedHold && index == _holdBench) _formReleaseOnUp = true;
-                    else if (index >= 0) FormHandDown(index);
-                    else if (_holdSlot >= 0) { _formFallen = -1; OnBenchPressed(St.Bench.Count); }   // 手札の空いた所 ＝ 席の駒を下げる
-                    else if (Holding || _holdRelic is not null || _formFallen >= 0) { ClearHold(); _formFallen = -1; Refresh(); }
+                    // レリックを持っている: 押した駒に持たせる（前と同じ口）。何も無い所なら外す。
+                    _formPressed = false;
+                    if (_formPressSeat >= 0) FormSeatDown(_formPressSeat);
+                    else if (_formPressHand >= 0) FormHandDown(_formPressHand);
+                    else FormDeselect();
                 }
             }
-            else
+            else if (_formPressed)
             {
-                if (_formDragLive) FormDrop();
-                else if (_formReleaseOnUp && Holding) { ClearHold(); Refresh(); }
-                _formPressed = _formDragLive = _formReleaseOnUp = false;
+                bool dragged = _formDragLive;
+                if (dragged) FormDrop();
+                else if (_formPressSeat >= 0 && St.UnitAt(_selected, _formPressSeat) is not null) FormSelectSeat(_formPressSeat);
+                else if (_formPressHand >= 0) FormSelectHand(_formPressHand);
+                else FormDeselect();
+                _formPressed = _formDragLive = false;
+                _formPressSeat = _formPressHand = -1;
+                if (dragged) { _formPreview = -1; _formSquadList.SetDrop(-1, -1); Refresh(); }
             }
         }
         else if (e is InputEventMouseMotion mm)
         {
-            if (_formPressed && !_formDragLive && Holding && mm.GlobalPosition.DistanceTo(_formPressAt) > 12) _formDragLive = true;
-            // 席の上: 持っていれば「そこに置いた場合」の矢印・持っていなければ、その駒の矢印を濃く。
-            if (board) FormHover(_formBoard.SlotAt(mm.Position));
-            else if (_formDragLive) FormHover(_formBoard.GetGlobalRect().HasPoint(_formMouseAt) ? _formBoard.SlotAt(_formMouseAt - _formBoard.GlobalPosition) : -1);
+            if (_formPressed && !_formDragLive && mm.GlobalPosition.DistanceTo(_formPressAt) > 12) FormDragStart();
+            // 席の上: 引いていれば「そこに置いた場合」の矢印・引いていなければ、その駒の矢印を濃く。
+            if (_formDragLive)
+            {
+                FormHover(_formBoard.GetGlobalRect().HasPoint(_formMouseAt) ? _formBoard.SlotAt(_formMouseAt - _formBoard.GlobalPosition) : -1);
+                var (row, k) = _formSquadList.GetGlobalRect().HasPoint(_formMouseAt) ? _formSquadList.SpotAt(_formMouseAt - _formSquadList.GlobalPosition) : (-1, -1);
+                _formSquadList.SetDrop(row, k);
+            }
+            else if (board) FormHover(_formBoard.SlotAt(mm.Position));
             if (_formPressed) return;
-            // 触れている駒（何も持っていないときだけ、駒の札に出す）。
+            // 触れている駒（何も選んでいないときだけ、駒の札に出す）。
             if (board) FormPeek(_formBoard.SlotAt(mm.Position) is >= 0 and var s ? St.UnitAt(_selected, s)?.Def ?? SeatsOf(_selected).GetValueOrDefault(s) : null, "");
             else
             {
@@ -366,7 +450,7 @@ public partial class Map11Main
     /// <summary>触れている席が替わった（持っていれば置いた場合の矢印・持っていなければその駒の矢印を濃く）。</summary>
     private void FormHover(int slot)
     {
-        bool holding = _holdRelic is null && FormHeldDef() is not null;
+        bool holding = _formDragLive && _holdRelic is null && FormHeldDef() is not null;
         int preview = holding ? slot : -1, hover = holding ? -1 : slot;
         if (preview == _formPreview && hover == _formHoverSeat) return;
         _formPreview = preview;
@@ -394,10 +478,11 @@ public partial class Map11Main
         Refresh();
     }
 
-    /// <summary>押したまま引いて離した所で置く（離した所の席 ／ 手札を「押した」のと同じ）。</summary>
+    /// <summary>押したまま引いて離した所で置く（席 ／ 手札 ／ 隊の一覧の丸）。どこでもなければ何もしない——持っていた駒は選んだまま残る。</summary>
     private void FormDrop()
     {
         if (!Holding) return;
+        _enhancedHold = false;   // 強化した後でも、引いて離したら置く
         Vector2 at = _formMouseAt;
         if (_formBoard.GetGlobalRect().HasPoint(at))
         {
@@ -408,6 +493,28 @@ public partial class Map11Main
         {
             int index = FormHandIndex(_formHand.IndexAt(at - _formHand.GlobalPosition));
             OnBenchPressed(index >= 0 && index < St.Bench.Count ? index : St.Bench.Count);
+        }
+        else if (_formSquadList.GetGlobalRect().HasPoint(at))
+        {
+            // 隊をまたいで移す: 隊の一覧の丸（席）の上で離す。行の上（丸の外）なら、その隊の空いている席のうち番号の若い席へ。
+            var (row, k) = _formSquadList.SpotAt(at - _formSquadList.GlobalPosition);
+            if (row >= 0)
+            {
+                int squad = _formSquadList.Lines[row].Squad;
+                int seat = k >= 0 ? FormSquadList.SeatOrder[k] : -1;
+                if (seat < 0)
+                    foreach (int x in FormationRules.PlayableSlots)
+                        if (!SeatsOf(squad).ContainsKey(x)) { seat = x; break; }
+                if (seat < 0) ShowToast($"{St.Squads[squad].Label} に空いている席が無い（入れ替える駒の丸の上で離す）", UiKit.Muted, 3.0f);
+                else if (_holdSlot >= 0 && _holdSquad == squad && _holdSlot == seat) { }
+                else
+                {
+                    var before = RelationKeys();
+                    bool ok = _holdBench >= 0 ? St.SwapWithBench(squad, seat, _holdBench) : St.SwapSeats(_holdSquad, _holdSlot, squad, seat);
+                    if (!ok) ShowToast("その席へは入れられません（拠点にいる隊だけです）", EnemyColor, 3.0f);
+                    else { NoteRelationChange(before); ClearHold(); }
+                }
+            }
         }
         _formPreview = -1;
     }
@@ -443,6 +550,9 @@ public partial class Map11Main
         _formPeek = null;
         Refresh();
     }
+
+    /// <summary>駒の札に出ている印の語（軸 → 役割の順・検査が読む）。</summary>
+    internal List<string> FormCardTags { get; } = new();
 
     private void FormPeek(UnitDef? def, string note)
     {
@@ -508,6 +618,7 @@ public partial class Map11Main
         var order = Enumerable.Range(0, St.Bench.Count).ToList();
         if (_formSort == 1) order = order.OrderByDescending(i => FormStarOf(St.Bench[i].Def)).ThenBy(i => i).ToList();
         else if (_formSort == 2) order = order.OrderBy(i => St.Bench[i].Def.Name, StringComparer.Ordinal).ThenBy(i => i).ToList();
+        else if (_formSort == 3) order = order.OrderBy(i => RoleRank(St.Bench[i].Def)).ThenBy(i => i).ToList();
         _formHandMap.Clear();
         var cards = new List<FormFaces.Card>();
         foreach (int i in order)
@@ -515,13 +626,13 @@ public partial class Map11Main
             UnitState u = St.Bench[i];
             _formHandMap.Add(i);
             // 関係のある手札の駒: 席の駒を選んでいるとき、その駒が運ぶものを使う駒・その駒に運んでくる駒の縁が光る（隠しはしない）。
-            cards.Add(new FormFaces.Card(u.Def, Map11FormHints.ShortName(u.Def.Name), false, _holdBench == i, FormStarOf(u.Def), u.Relic is not null, pickedFromSeat && Map11Carry.Related(picked!, u.Def)));
+            cards.Add(new FormFaces.Card(u.Def, Map11FormHints.ShortName(u.Def.Name), false, _holdBench == i, FormStarOf(u.Def), u.Relic is not null, pickedFromSeat && Map11Carry.Related(picked!, u.Def), RoleMarkOf(u.Def).Mark, RoleMarkOf(u.Def).Color, TagTip(RoleOf(u.Def))));
         }
         for (int k = 0; k < St.FallenUnits.Count; k++)
         {
             UnitState f = St.FallenUnits[k];
             _formHandMap.Add(St.Bench.Count + k);
-            cards.Add(new FormFaces.Card(f.Def, Map11FormHints.ShortName(f.Def.Name), true, _formFallen == k, FormStarOf(f.Def), false, false));
+            cards.Add(new FormFaces.Card(f.Def, Map11FormHints.ShortName(f.Def.Name), true, _formFallen == k, FormStarOf(f.Def), false, false, RoleMarkOf(f.Def).Mark, RoleMarkOf(f.Def).Color, TagTip(RoleOf(f.Def))));
         }
         _formHand.Set(cards);
         _formHandTitle.Text = $"手札 {St.Bench.Count}" + (St.FallenUnits.Count > 0 ? $"　倒れた {St.FallenUnits.Count}" : "");
@@ -550,7 +661,8 @@ public partial class Map11Main
             UnitDef d = St.Offers[k];
             var (mark, tint) = AxisMarkOf(d);
             string price = St.FreePicks > 0 ? "無料" : $"金 {St.RecruitPrice}";
-            offers.Add(new FormCallCards.Card(d, Map11FormHints.ShortName(d.Name), (St.Stackable(d) ? "重ね " : "") + price, St.CanRecruit(k), mark, tint, Map11UnitLines.Plus(d)));
+            offers.Add(new FormCallCards.Card(d, Map11FormHints.ShortName(d.Name), (St.Stackable(d) ? "重ね " : "") + price, St.CanRecruit(k), mark, tint, Map11UnitLines.Plus(d),
+                RoleMarkOf(d).Mark, RoleMarkOf(d).Color, TagTip(d.Tags.FirstOrDefault(t => AxisMarks.ContainsKey(t)) ?? ""), TagTip(RoleOf(d))));
         }
         _formOffers.Set(offers);
         _formReroll.Visible = g.On && g.Reroll > 0;
@@ -578,7 +690,7 @@ public partial class Map11Main
         var seatDefs = SeatsOf(_selected);
         UnitDef? held = _holdRelic is null ? FormHeldDef() : null;
         int from = _holdSlot >= 0 && _holdSquad == _selected ? _holdSlot : -1;
-        bool placing = held is not null && canReform;
+        bool placing = held is not null && canReform && _formDragLive;   // 引いているあいだだけ「置く」の見せ方（選んだだけでは席は光らない）
         int preview = placing ? _formPreview : -1;
         bool heldFromHand = held is not null && _holdBench >= 0;
 
@@ -611,7 +723,8 @@ public partial class Map11Main
                     Lit: heldFromHand && u.Alive && Map11Carry.Related(held!, u.Def)));   // 手札の駒を選ぶと、隊の中で関係のある席の駒が光る
 
         var flows = Map11Carry.Flows(shownDefs);
-        int focus = preview >= 0 ? preview : placing ? -1 : _formHoverSeat;
+        // 濃くする矢印: 置いた場合を見せていればその席・そうでなければ触れている席・無ければ選んでいる駒の席。
+        int focus = preview >= 0 ? preview : placing ? -1 : _formHoverSeat >= 0 ? _formHoverSeat : from;
         var rowMarks = held is null ? new List<(Row, string)>() : Map11Carry.RowsOf(held).Select(r => (r.Row, r.Word)).ToList();
         _formBoard.Set(seats.OrderBy(x => x.Slot).ToList(), flows, focus, preview >= 0 ? -1 : from, canReform, placing, rowMarks);
         // 矢印が替わったら、「活きる」矢印の使う駒の顔を 1 回光らせる。
@@ -771,15 +884,42 @@ public partial class Map11Main
             l.CustomMinimumSize = new Vector2(_formArt.Visible ? inner - 104 : inner, 0);
             return l;
         }
+        // 軸の印（丸）と役割の印（四角）。触れると語の 1 行が出る（固定した札で）。
+        var marks = new HBoxContainer();
+        marks.AddThemeConstantOverride("separation", 5);
+        FormCardTags.Clear();
+        Label Chip(string mark, Color tint, string tag, bool round)
+        {
+            Label l = UiKit.Text(mark, 12, tint.Lightened(0.2f));
+            l.HorizontalAlignment = HorizontalAlignment.Center;
+            l.CustomMinimumSize = new Vector2(22, 22);
+            l.AddThemeStyleboxOverride("normal", new StyleBoxFlat
+            {
+                BgColor = new Color(0.05f, 0.06f, 0.08f, 0.95f), BorderColor = tint,
+                BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
+                CornerRadiusTopLeft = round ? 11 : 2, CornerRadiusTopRight = round ? 11 : 2, CornerRadiusBottomLeft = round ? 11 : 2, CornerRadiusBottomRight = round ? 11 : 2,
+            });
+            l.MouseFilter = Control.MouseFilterEnum.Stop;
+            l.TooltipText = TagTip(tag);
+            FormCardTags.Add(tag);
+            return l;
+        }
+        foreach (string tag in def.Tags)
+            if (AxisMarks.TryGetValue(tag, out var am)) marks.AddChild(Chip(am.Mark, Color.FromHtml(am.Color), tag, round: true));
+        if (RoleOf(def) is { Length: > 0 } role) marks.AddChild(Chip(RoleMarks[role].Mark, Color.FromHtml(RoleMarks[role].Color), role, round: false));
         if (!_formMore)
         {
             _formCardSide.AddChild(nameRow);
+            if (marks.GetChildCount() > 0) _formCardSide.AddChild(marks); else marks.QueueFree();
             _formCardSide.AddChild(Side(FormCardStats.Replace("　攻撃", "\n攻撃"), 13, UiKit.Ink));
             if (FormCardEnhance.Length > 0) _formCardSide.AddChild(Side(FormCardEnhance.Replace("　HP ", "\nHP "), 12, Color.FromHtml("#ffd874")));
             if (kind == FormCardKind.Peek && _formPeekNote.Length > 0) _formCardSide.AddChild(Side(_formPeekNote, 13, GoldColor));
         }
         else
+        {
             _formCardBody.AddChild(nameRow);
+            marks.QueueFree();
+        }
 
         // マイナス（赤）とプラス（青）は要約 1 行ずつ（`story/unit_lines.txt`・無ければ全文の頭 20 字）。全文は「くわしく」の奥。
         FormCardMinus = Map11UnitLines.Minus(def);
@@ -845,7 +985,13 @@ public partial class Map11Main
             }, St.CanSell(index) ? null : "いまは売れない");
         }
         if (kind == FormCardKind.Seat && St.CanReform(_holdSquad) && !St.BenchClosed)
-            Add("下げる", UiKit.Muted, () => OnBenchPressed(St.Bench.Count));
+            Add("下げる", UiKit.Muted, () =>
+            {
+                OnBenchPressed(St.Bench.Count);
+                // 下げた駒は選んだまま（手札の中で）——続けて強化 ／ 売るができる。
+                int now = St.Bench.IndexOf(target);
+                if (now >= 0) { ClearHold(); _holdBench = now; Refresh(); }
+            });
         if (kind == FormCardKind.Fallen)
         {
             int index = _formFallen;

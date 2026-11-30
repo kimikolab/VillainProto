@@ -278,7 +278,7 @@ public partial class FormBoard : Control
 public partial class FormFaces : Control
 {
     /// <summary>札 1 枚。<c>Lit</c> は関係のある駒（縁が光る）。</summary>
-    public readonly record struct Card(UnitDef Def, string Name, bool Dark, bool Held, int Star, bool Relic, bool Lit);
+    public readonly record struct Card(UnitDef Def, string Name, bool Dark, bool Held, int Star, bool Relic, bool Lit, string Role = "", Color RoleColor = default, string RoleTip = "");
 
     private static readonly float[] FaceSizes = { 58, 52, 46, 40, 34, 28 };
     private List<Card> _cards = new();
@@ -364,6 +364,24 @@ public partial class FormFaces : Control
         if (what == NotificationResized) Place();
     }
 
+    /// <summary>役割の印の四角（この部品の中の座標）。</summary>
+    internal Rect2 RoleBox(int i)
+    {
+        Rect2 cell = Cell(i);
+        float side = _face >= 46 ? 16 : _face >= 34 ? 13 : 11;
+        Vector2 centre = cell.Position + new Vector2(_cellW / 2, 2 + _face / 2);
+        return new Rect2(centre + new Vector2(_face / 2 - side + 2, -_face / 2 - 1), new Vector2(side, side));
+    }
+    internal string RoleOfCard(int i) => i >= 0 && i < _cards.Count ? _cards[i].Role : "";
+
+    /// <summary>印に触れると語が出る。</summary>
+    public override string _GetTooltip(Vector2 atPosition)
+    {
+        for (int i = 0; i < _cards.Count; i++)
+            if (_cards[i].Role.Length > 0 && RoleBox(i).Grow(3).HasPoint(atPosition)) return _cards[i].RoleTip;
+        return "";
+    }
+
     private void DrawOver()
     {
         Font font = SeatLinks.LabelFont;
@@ -383,6 +401,15 @@ public partial class FormFaces : Control
             {
                 Vector2 g = centre + new Vector2(-_face / 2 + 6, -_face / 2 + 7);
                 _over.DrawColoredPolygon(new[] { g + new Vector2(0, -7), g + new Vector2(6, 0), g + new Vector2(0, 7), g + new Vector2(-6, 0) }, Color.FromHtml("#ffd24a"));
+            }
+            if (c.Role.Length > 0)
+            {
+                // 役割の印（小さい四角・顔の右上）。
+                Rect2 box = RoleBox(i);
+                _over.DrawRect(box, new Color(0.05f, 0.06f, 0.08f, 0.95f));
+                _over.DrawRect(box, c.Dark ? new Color(0.45f, 0.45f, 0.48f) : c.RoleColor, false, 1.5f);
+                int rs = box.Size.X >= 15 ? 10 : 8;
+                _over.DrawString(font, new Vector2(box.Position.X, box.Position.Y + box.Size.Y / 2 + rs * 0.38f), c.Role, HorizontalAlignment.Center, box.Size.X, rs, c.Dark ? new Color(0.6f, 0.6f, 0.62f) : c.RoleColor.Lightened(0.25f));
             }
             if (c.Dark)
             {
@@ -420,6 +447,20 @@ public partial class FormSquadList : Control
             if (RowLocal(i).HasPoint(local)) return i;
         return -1;
     }
+
+    private int _dropRow = -1, _dropSpot = -1;
+    /// <summary>行と、その中の丸（席の順の番号・丸の外なら -1）。行の外は (-1, -1)。</summary>
+    internal (int Row, int Spot) SpotAt(Vector2 local)
+    {
+        int row = RowAt(local);
+        if (row < 0) return (-1, -1);
+        for (int k = 0; k < 5; k++)
+            if (Spot(row, k).DistanceTo(local) <= FaceSize / 2 + 3) return (row, k);
+        return (row, -1);
+    }
+    internal Rect2 SpotRect(int row, int k) => new(GlobalPosition + Spot(row, k) - new Vector2(FaceSize, FaceSize) / 2, new Vector2(FaceSize, FaceSize));
+    /// <summary>駒を引いて運んでいる先（行と丸）に印を出す。</summary>
+    internal void SetDrop(int row, int spot) { if (_dropRow == row && _dropSpot == spot) return; _dropRow = row; _dropSpot = spot; QueueRedraw(); }
 
     internal void Set(List<Line> lines)
     {
@@ -459,6 +500,11 @@ public partial class FormSquadList : Control
             for (int k = 0; k < 5; k++)
                 if (l.Faces[k] is null)
                     DrawArc(Spot(i, k), FaceSize / 2 - 1, 0, Mathf.Tau, 24, new Color(0.45f, 0.5f, 0.55f, l.Lost ? 0.3f : 0.7f), 1.2f, true);   // 空席 ＝ 空の丸
+            if (i == _dropRow)
+            {
+                DrawRect(r.Grow(-1), FormBoard.PlaceColor, false, 2f);
+                if (_dropSpot >= 0) DrawArc(Spot(i, _dropSpot), FaceSize / 2 + 2, 0, Mathf.Tau, 28, FormBoard.PlaceColor, 2.5f, true);
+            }
         }
     }
 }
@@ -466,7 +512,8 @@ public partial class FormSquadList : Control
 /// <summary>仲間を呼ぶ候補の縦長のカード（立ち絵の上半身・名前・軸の印・値段）。金が足りないカードは暗く。</summary>
 public partial class FormCallCards : Control
 {
-    public readonly record struct Card(UnitDef Def, string Name, string Price, bool Can, string Tag, Color TagColor, string Plus = "");
+    public readonly record struct Card(UnitDef Def, string Name, string Price, bool Can, string Tag, Color TagColor, string Plus = "",
+        string Role = "", Color RoleColor = default, string TagTip = "", string RoleTip = "");
 
     /// <summary>カードの下の字の段の高さ（名前 ・ 要約のプラス（2 段まで）・値段）。</summary>
     private const float Foot = 76;
@@ -505,6 +552,27 @@ public partial class FormCallCards : Control
         if (i < 0 || i >= _cards.Count) return new List<string>();
         return Fold(_cards[i].Plus, CardW - 8);
     }
+    /// <summary>役割の印の四角（軸の印が無いカードでは右上の角）。</summary>
+    internal Rect2 RoleBoxLocal(int i)
+    {
+        Rect2 r = CardLocal(i);
+        bool axis = i >= 0 && i < _cards.Count && _cards[i].Tag.Length > 0;
+        return new Rect2(r.Position + new Vector2(r.Size.X - (axis ? 51 : 26), 4), new Vector2(22, 22));
+    }
+    internal string RoleOfCard(int i) => i >= 0 && i < _cards.Count ? _cards[i].Role : "";
+
+    /// <summary>印に触れると語が出る（軸 ＝ 丸・役割 ＝ 四角）。</summary>
+    public override string _GetTooltip(Vector2 atPosition)
+    {
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            Rect2 r = CardLocal(i);
+            if (_cards[i].Role.Length > 0 && RoleBoxLocal(i).Grow(2).HasPoint(atPosition)) return _cards[i].RoleTip;
+            if (_cards[i].Tag.Length > 0 && (r.Position + new Vector2(r.Size.X - 15, 15)).DistanceTo(atPosition) <= 13) return _cards[i].TagTip;
+        }
+        return "";
+    }
+
     /// <summary>今のカードの幅（検査が読む）。</summary>
     internal float CardWide => CardW;
     /// <summary>要約のプラスを、幅 <paramref name="room"/> で 2 段までに折る（入り切らなければ終わりが「…」）。</summary>
@@ -602,6 +670,14 @@ public partial class FormCallCards : Control
                 _over.DrawCircle(t, 11, new Color(0.05f, 0.06f, 0.08f, 0.95f));
                 _over.DrawArc(t, 11, 0, Mathf.Tau, 24, c.TagColor, 1.8f, true);
                 _over.DrawString(font, t + new Vector2(-11, 5), c.Tag, HorizontalAlignment.Center, 22, 13, c.TagColor.Lightened(0.2f));
+            }
+            if (c.Role.Length > 0)
+            {
+                // 役割の印 ＝ 四角（軸の印 ＝ 丸の左）。
+                Rect2 box = RoleBoxLocal(i);
+                _over.DrawRect(box, new Color(0.05f, 0.06f, 0.08f, 0.95f));
+                _over.DrawRect(box, c.RoleColor, false, 1.8f);
+                _over.DrawString(font, new Vector2(box.Position.X, box.Position.Y + 16), c.Role, HorizontalAlignment.Center, box.Size.X, 13, c.RoleColor.Lightened(0.2f));
             }
         }
     }

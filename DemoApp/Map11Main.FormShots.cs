@@ -272,6 +272,37 @@ public partial class Map11Main
             Send(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = b, GlobalPosition = b });
             await Frames(3);
         }
+        // 押したまま持つ（少し引く）→ 運ぶ → 離す。場面の途中で写しを撮るために分けてある。
+        async Task Grab(Rect2 fromRect)
+        {
+            Vector2 a = At(fromRect);
+            Send(new InputEventMouseMotion { Position = a, GlobalPosition = a });
+            await Frames(2);
+            Send(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, Position = a, GlobalPosition = a });
+            await Frames(2);
+            for (int i = 1; i <= 2; i++)
+            {
+                Vector2 p = a + new Vector2(0, -10 * i);
+                Send(new InputEventMouseMotion { Position = p, GlobalPosition = p, ButtonMask = MouseButtonMask.Left, Relative = new Vector2(0, -10) });
+                await Frames(2);
+            }
+        }
+        async Task Carry(Rect2 toRect)
+        {
+            Vector2 b = At(toRect);
+            for (int i = 0; i < 2; i++)
+            {
+                Vector2 p = b + new Vector2(i == 0 ? -6 : 0, 0);
+                Send(new InputEventMouseMotion { Position = p, GlobalPosition = p, ButtonMask = MouseButtonMask.Left, Relative = new Vector2(3, 0) });
+                await Frames(3);
+            }
+        }
+        async Task Release(Rect2 atRect)
+        {
+            Vector2 b = At(atRect);
+            Send(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = b, GlobalPosition = b });
+            await Frames(3);
+        }
         Rect2 HandCard(UnitState u) => _formHand.CardRect(FormHandShown(u));
         async Task Hover(Rect2 layerRect) { Vector2 p = At(layerRect); Send(new InputEventMouseMotion { Position = p, GlobalPosition = p }); await Frames(3); }
         async Task Away() { Vector2 p = GetViewport().GetFinalTransform() * new Vector2(GetViewport().GetVisibleRect().Size.X / 2, 80); Send(new InputEventMouseMotion { Position = p, GlobalPosition = p }); await Frames(3); }
@@ -346,18 +377,23 @@ public partial class Map11Main
                     int presses = 0;
                     foreach (var (u, seat) in new[] { (best.A, 0), (best.B, 1), (best.C, 2) })
                     {
-                        await Click(HandCard(u)); presses++;
-                        Req(Holding && _formBoard.Placing, $"置く: {u.Def.Name} を押すと持ち上がり、置ける席が同じ淡い色で光る");
-                        await Click(_formBoard.SeatRect(seat)); presses++;
-                        Req(St.UnitAt(_selected, seat) == u && !Holding, $"置く: {FormationRules.SeatNames[seat]} を押すと {u.Def.Name} が置かれる");
+                        if (seat == 0)
+                        {
+                            // 押す ＝ 選ぶだけ（第484期 追記 4）: 手札の駒を押し、席を押しても、置かれない。
+                            await Click(HandCard(u));
+                            Req(Holding && !_formBoard.Placing && FormCardPinned && FormCardUnit?.Id == u.Def.Id, $"押す: {u.Def.Name} を押すと選ばれて駒の札が固定で出る（席は光らない）");
+                            await Click(_formBoard.SeatRect(seat));
+                            Req(St.UnitAt(_selected, seat) is null && St.Bench.Contains(u) && !Holding, $"押す → 押す: 手札の駒を押して席を押しても、置かれない（何も無い所を押したので選択は外れる）");
+                        }
+                        await Drag(HandCard(u), _formBoard.SeatRect(seat)); presses++;
+                        Req(St.UnitAt(_selected, seat) == u && !Holding, $"置く: {u.Def.Name} を {FormationRules.SeatNames[seat]} まで引いて離すと置かれる");
                     }
                     await Away();
-                    await Click(HandCard(best.X));
-                    await Away();
-                    Req(Holding && _formBoard.Placing && _formBoard.Arrows.All(a => !a.Bold), $"駒を持った: {best.X.Def.Name}——席は淡い色で光るだけ（良し悪しでは塗らない）・矢印はまだ薄い");
-                    Req(FormCardUnit?.Id == best.X.Def.Id && FormCardRect.Size.X > 0 && FormCardPinned, "駒を持った: 選んだ駒の札が開いて固定される");
+                    await Grab(HandCard(best.X));
+                    Req(Holding && _formBoard.Placing && _formBoard.Arrows.All(a => !a.Bold), $"駒を持った: {best.X.Def.Name} を押したまま引くと持ち上がる——席は淡い色で光るだけ（良し悪しでは塗らない）・矢印はまだ薄い");
+                    Req(FormCardUnit?.Id == best.X.Def.Id && FormCardRect.Size.X > 0 && FormCardPinned, "駒を持った: 持った駒の札が開いて固定される");
                     await Shot("駒を持った");
-                    await Hover(_formBoard.SeatRect(best.Seat));
+                    await Carry(_formBoard.SeatRect(best.Seat));
                     var want = Map11FormHints.Touching(Map11FormHints.Preview(SeatsOf(_selected), best.X.Def, best.Seat, -1), best.Seat);
                     var bold = _formBoard.Arrows.Where(a => a.Bold).ToList();
                     GD.Print($"FORM_SCENE 駒を運んだ {best.X.Def.Name} を {FormationRules.SeatNames[best.Seat]} の上へ: {Arrows()}");
@@ -368,8 +404,7 @@ public partial class Map11Main
 
                     // =========================== 置いた後 ===========================
                     var before = _formBoard.Flows.Select(Map11FormHints.Key).OrderBy(k => k).ToList();
-                    await Away();
-                    await Drag(HandCard(best.X), _formBoard.SeatRect(best.Seat));
+                    await Release(_formBoard.SeatRect(best.Seat));
                     Req(St.UnitAt(_selected, best.Seat) == best.X && !Holding, $"置く（引いて離す）: {best.X.Def.Name} を {FormationRules.SeatNames[best.Seat]} まで引いて離すと置かれる");
                     await Away();
                     Req(_formBoard.Flows.Select(Map11FormHints.Key).OrderBy(k => k).SequenceEqual(before), $"置いた後: 運んだときの矢印と、置いた後の矢印が同じ（{before.Count} 本）");
@@ -385,13 +420,45 @@ public partial class Map11Main
                     // =========================== 入れ替える・外す ===========================
                     UnitState s0 = St.UnitAt(_selected, 0)!, s1u = St.UnitAt(_selected, 1)!;
                     await Click(_formBoard.SeatRect(0));
+                    await Away();
+                    Req(_holdSlot == 0 && _formBoard.Arrows.Where(a => a.Bold).All(a => a.From == 0 || a.To == 0) && !_formBoard.Placing, "押す: 席の駒を押すと選ばれ、その駒の矢印だけが濃い（席は光らない）");
                     await Click(_formBoard.SeatRect(1));
-                    Req(St.UnitAt(_selected, 0) == s1u && St.UnitAt(_selected, 1) == s0, "入れ替える: 席を押して、もう 1 つの席を押すと入れ替わる");
+                    Req(St.UnitAt(_selected, 0) == s0 && St.UnitAt(_selected, 1) == s1u && _holdSlot == 1, "押す → 押す: 席を押して、もう 1 つの席を押しても入れ替わらない（選ぶ駒が替わるだけ）");
                     int benchBefore = St.Bench.Count;
-                    await Click(_formBoard.SeatRect(2));
                     Rect2 handRect = _formHand.GetGlobalRect();
                     await Click(new Rect2(handRect.End - new Vector2(30, 30), new Vector2(10, 10)));
-                    Req(St.UnitAt(_selected, 2) is null && St.Bench.Count == benchBefore + 1, "外す: 席の駒を押して、手札の空いた所を押すと手札へ下がる");
+                    Req(St.Bench.Count == benchBefore && St.UnitAt(_selected, 1) == s1u && !Holding, "押す → 押す: 席の駒を押して手札の空いた所を押しても、下がらない（選択が外れるだけ）");
+                    await Drag(_formBoard.SeatRect(0), _formBoard.SeatRect(1));
+                    Req(St.UnitAt(_selected, 0) == s1u && St.UnitAt(_selected, 1) == s0, "入れ替える: 席の駒を、もう 1 つの席まで引いて離すと入れ替わる");
+                    await Drag(_formBoard.SeatRect(2), new Rect2(handRect.End - new Vector2(30, 30), new Vector2(10, 10)));
+                    Req(St.UnitAt(_selected, 2) is null && St.Bench.Count == benchBefore + 1, "外す: 席の駒を、手札の空いた所まで引いて離すと手札へ下がる");
+                    // 隊をまたいで移す: 席の駒を、隊の一覧の別の隊の丸まで引いて離す（戻す）。
+                    int other = Enumerable.Range(0, _formSquadList.Lines.Count).FirstOrDefault(r => _formSquadList.Lines[r].Squad != _selected && St.CanReform(_formSquadList.Lines[r].Squad), -1);
+                    if (other >= 0)
+                    {
+                        int oq = _formSquadList.Lines[other].Squad, k0 = Array.IndexOf(FormSquadList.SeatOrder, 0);
+                        UnitState mover = St.UnitAt(_selected, 0)!;
+                        UnitState? there = St.UnitAt(oq, 0);
+                        await Drag(_formBoard.SeatRect(0), _formSquadList.SpotRect(other, k0));
+                        Req(St.UnitAt(oq, 0) == mover && St.UnitAt(_selected, 0) == there, $"隊をまたぐ: 席の駒を、隊の一覧の {St.Squads[oq].Label} の丸まで引いて離すと移る（{mover.Def.Name}）");
+                        St.SwapSeats(oq, 0, _selected, 0); ClearHold(); Refresh(); await Frames();
+                    }
+                    // 下げるのボタン: ドラッグしなくても手札へ戻せる。下げた駒は選んだまま。
+                    {
+                        UnitState low = St.UnitAt(_selected, 1)!;
+                        await Click(_formBoard.SeatRect(1));
+                        await Away();
+                        Button? down = _formCardBody.FindChildren("*", "Button", true, false).OfType<Button>().FirstOrDefault(b => b.Text == "下げる");
+                        Req(down is not null, "下げる: 駒の札に「下げる」のボタンがある");
+                        if (down is not null)
+                        {
+                            await Click(down.GetGlobalRect());
+                            await Away();
+                            Req(St.Bench.Contains(low) && _holdBench == St.Bench.IndexOf(low) && FormCardUnit?.Id == low.Def.Id, $"下げる: ボタンで {low.Def.Name} が手札へ戻り、選んだまま残る");
+                            await Drag(HandCard(low), _formBoard.SeatRect(1));
+                            Req(St.UnitAt(_selected, 1) == low, "下げる: 引いて元の席へ戻した");
+                        }
+                    }
 
                     // =========================== 駒の札（全文・数値・強化後） ===========================
                     await Click(_formBoard.SeatRect(0));
@@ -399,6 +466,8 @@ public partial class Map11Main
                     UnitDef? shown = FormCardUnit;
                     Req(shown is not null && FormCardRect.Size.X > 0 && FormCardPinned, $"駒の札: 席の駒を押すと開いて固定される（{shown?.Name}）");
                     Req(_formArt.Visible && _formArt.HasArt, "駒の札: 立ち絵が出る");
+                    Req(shown is not null && (RoleOf(shown).Length == 0 || FormCardTags.Count > 0 && FormCardTags[^1] == RoleOf(shown)) && FormCardTags.Count == shown!.Tags.Count(t => AxisMarks.ContainsKey(t) || RoleMarks.ContainsKey(t)),
+                        $"駒の札: 軸の印（丸）と役割の印（四角）が並ぶ（{string.Join("・", FormCardTags)}）");
                     Req(shown is not null && FormCardPlus == Map11UnitLines.Plus(shown) && FormCardMinus == Map11UnitLines.Minus(shown)
                         && Map11UnitLines.WidthOf(FormCardPlus) <= Map11UnitLines.MaxWidth && Map11UnitLines.WidthOf(FormCardMinus) <= Map11UnitLines.MaxWidth,
                         $"駒の札: 要約 1 行ずつ（－「{FormCardMinus}」＋「{FormCardPlus}」・{(Map11UnitLines.Has(shown!) ? "ファイルから" : "ファイルに無い → 全文の頭 20 字")}）");
@@ -423,7 +492,7 @@ public partial class Map11Main
                     await Click(_formBoard.SeatRect(0));   // 離す
                     await Away();
                     Req(!Holding && FormCardRect.Size.X == 0, "駒の札: 同じ駒をもう 1 度押すと離れて、札が閉じる");
-                    GD.Print($"FORM_SCENE 押した回数 1 隊（4 枚）を組むのに {presses + 2} 回（1 枚につき 2 回: 駒 → 席。引いて離せば 1 回）");
+                    GD.Print($"FORM_SCENE 1 隊（4 枚）を組むのに、引いて離す {presses + 1} 回（1 枚につき 1 回）");
                 }
 
                 // =========================== 既定の組み方 ===========================
@@ -494,17 +563,16 @@ public partial class Map11Main
                     await Click(_formBoard.SeatRect(leakSeat));   // 離す
                     await Away();
                     int to = FormationRules.PlayableSlots.Where(x => x != leakSeat && FormationRules.AreAdjacent(leakSeat, x)).OrderBy(x => seatsNow.ContainsKey(x) ? 1 : 0).ThenBy(x => x).First();
-                    await Click(HandCard(userUnit));
-                    await Away();
-                    Req(_formBoard.Placing, $"活きる: {user.Name} を持った");
-                    await Hover(_formBoard.SeatRect(to));
+                    await Grab(HandCard(userUnit));
+                    Req(_formBoard.Placing, $"活きる: {user.Name} を持った（押したまま引く）");
+                    await Carry(_formBoard.SeatRect(to));
                     var arrow = _formBoard.Arrows.FirstOrDefault(a => a.From == leakSeat && a.To == to && a.Bold);
                     GD.Print($"FORM_SCENE 活きる {user.Name} を {FormationRules.SeatNames[to]}（{seatsNow[leakSeat].Name} の隣）の上へ: {Arrows()}");
                     Req(arrow.Text is { Length: > 0 } && arrow.Alive, $"活きる: 呪いを運ぶ駒の隣に、呪いを使う駒を運ぶと、矢印「{arrow.Text}」の先に印（上向きの三角）が付く");
                     Req(_formBoard.Flashing(to), "活きる: 使う駒の顔が 1 回光る");
                     Req(FormSayKey == "alive" && FormSayText.Contains(Map11FormHints.ShortName(user.Name)) || _formBoard.Flows.First(f => f.Alive).UsedBy[0] != to, $"活きる: 受けて使う側の駒がひとこと {FormSayText}");
                     await Shot("活きる");
-                    await Click(_formBoard.SeatRect(to));
+                    await Release(_formBoard.SeatRect(to));
                     await Away();
                     Req(St.UnitAt(squad, to) == userUnit, $"活きる: 置いた（{FormationRules.SeatNames[to]}）");
                     await Hover(_formBoard.SeatRect(to));
@@ -515,6 +583,19 @@ public partial class Map11Main
                 // =========================== 呼ぶカード ===========================
                 Req(_formCallBox.Visible && _formOffers.Count == St.Offers.Count && St.Offers.Count > 0, $"呼ぶカード: 候補が並ぶ（{string.Join("・", St.Offers.Select(d => Map11FormHints.ShortName(d.Name)))}・値段 金 {St.RecruitPrice}）");
                 Req(Enumerable.Range(0, _formOffers.Count).All(_formOffers.HasArt), "呼ぶカード: どのカードにも立ち絵");
+                Req(Enumerable.Range(0, _formOffers.Count).All(i => _formOffers.RoleOfCard(i) == RoleMarkOf(St.Offers[i]).Mark && _formOffers.RoleOfCard(i).Length > 0
+                        && _formOffers._GetTooltip(_formOffers.RoleBoxLocal(i).GetCenter()).StartsWith(RoleOf(St.Offers[i]), StringComparison.Ordinal)),
+                    $"呼ぶカード: 軸の印（丸）の左に役割の印（四角）・触れると語（{string.Join(" ／ ", Enumerable.Range(0, _formOffers.Count).Select(i => _formOffers._GetTooltip(_formOffers.RoleBoxLocal(i).GetCenter())))}）");
+                Req(Enumerable.Range(0, _formHand.Count).All(i => _formHand.RoleOfCard(i).Length > 0 && _formHand._GetTooltip(_formHand.RoleBox(i).GetCenter()).Length > 0),
+                    $"手札: 顔に小さな役割の印（{string.Join("", Enumerable.Range(0, _formHand.Count).Select(_formHand.RoleOfCard))}）・触れると語");
+                {
+                    // 並び替え「役割の順」: 手札が役割の並び（タンク → アタッカー → サポート → ヒーラー → 付与 → 活用）になる。
+                    int sortWas = _formSort;
+                    _formSort = Array.IndexOf(FormSortNames, "役割の順"); Refresh(); await Frames();
+                    var ranks = _formHandMap.Where(i => i < St.Bench.Count).Select(i => RoleRank(St.Bench[i].Def)).ToList();
+                    Req(_formSort >= 0 && ranks.SequenceEqual(ranks.OrderBy(x => x)), $"並び替え: 「役割の順」（{string.Join("・", _formHandMap.Where(i => i < St.Bench.Count).Select(i => RoleOf(St.Bench[i].Def)))}）");
+                    _formSort = sortWas; Refresh(); await Frames();
+                }
                 for (int oc = 0; oc < _formOffers.Count; oc++)
                 {
                     FormPortrait pa = _formOffers.Art(oc)!;
@@ -550,6 +631,7 @@ public partial class Map11Main
                             string beforeStar = St.StarText(fresh.Def);
                             await Click(en.GetGlobalRect());
                             await Away();
+                            Req(Holding && FormCardPinned && FormCardUnit?.Id == fresh.Def.Id, "強化: 押しても選んだ状態はそのまま（続けて強化できる）");
                             Req(St.Gold == g0 - cost, $"強化: 押すと金が {cost} 減り、☆が進む（{beforeStar} → {(St.Bench.Count > 0 ? St.StarText(St.Bench[^1].Def) : "?")}）");
                             await Shot("強化");
                         }
@@ -661,6 +743,23 @@ public partial class Map11Main
             Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = p, GlobalPosition = p });
             await Frames(3);
         }
+        async Task Drag(Rect2 fromRect, Rect2 toRect)
+        {
+            Vector2 a = At(fromRect), b = At(toRect);
+            Input.ParseInputEvent(new InputEventMouseMotion { Position = a, GlobalPosition = a });
+            await Frames(2);
+            Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, Position = a, GlobalPosition = a });
+            await Frames(2);
+            for (int i = 1; i <= 6; i++)
+            {
+                Vector2 p = a.Lerp(b, i / 6f);
+                Input.ParseInputEvent(new InputEventMouseMotion { Position = p, GlobalPosition = p, ButtonMask = MouseButtonMask.Left, Relative = (b - a) / 6f });
+                await Frames(2);
+            }
+            Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = b, GlobalPosition = b });
+            await Frames(3);
+        }
+        Rect2 HandEnd() { Rect2 h = _formHand.GetGlobalRect(); return new Rect2(h.End - new Vector2(30, 30), new Vector2(10, 10)); }
         bool tray = _formOpsFirst is null;
         var log = new List<string>();
         try
@@ -679,24 +778,37 @@ public partial class Map11Main
             // 駒が 1 枚も席に無ければ、先に手札の頭を前1 へ（どちらの通しも同じ）。
             if (SeatsOf(0).Count == 0 && St.Bench.Count > 0)
             {
-                if (tray) { await Click(_formHand.CardRect(0)); await Click(_formBoard.SeatRect(0)); } else { OnBenchPressed(0); OnSquadSlot(0); }
+                if (tray) await Drag(_formHand.CardRect(0), _formBoard.SeatRect(0)); else { OnBenchPressed(0); OnSquadSlot(0); }
                 Note("置く（頭の 1 枚を前1 へ）");
             }
             // ---- 外す: いちばん後ろの席の駒を手札へ ----
+            // ---- 押す → 押す: 札では何も動かない（第484期 追記 4）。2D の口では何もしない——だから 2 通しの署名が同じなら「動いていない」 ----
+            {
+                var seatsNow = SeatsOf(0).Keys.OrderBy(x => x).ToList();
+                if (tray)
+                {
+                    if (seatsNow.Count >= 2) { await Click(_formBoard.SeatRect(seatsNow[0])); await Click(_formBoard.SeatRect(seatsNow[1])); }
+                    if (seatsNow.Count >= 1) { await Click(_formBoard.SeatRect(seatsNow[0])); await Click(HandEnd()); }
+                    if (St.Bench.Count > 0 && FormationRules.PlayableSlots.Any(x => St.UnitAt(0, x) is null))
+                    { await Click(_formHand.CardRect(0)); await Click(_formBoard.SeatRect(FormationRules.PlayableSlots.First(x => St.UnitAt(0, x) is null))); }
+                    ClearHold(); Refresh(); await Frames();
+                }
+                Note("押す → 押す（席 → 席・席 → 手札・手札 → 席: 何も動かない）");
+            }
             int off = SeatsOf(0).Keys.Max();
-            if (tray) { await Click(_formBoard.SeatRect(off)); Rect2 h = _formHand.GetGlobalRect(); await Click(new Rect2(h.End - new Vector2(30, 30), new Vector2(10, 10))); }
+            if (tray) await Drag(_formBoard.SeatRect(off), HandEnd());
             else { OnSquadSlot(off); OnBenchPressed(St.Bench.Count); }
             Note($"外す（{FormationRules.SeatNames[off]}）");
             // ---- 置く: 手札の最後の駒を、空いている席のうち番号の若い席へ ----
             int empty = FormationRules.PlayableSlots.First(x => St.UnitAt(0, x) is null);
             int last = St.Bench.Count - 1;
-            if (tray) { await Click(_formHand.CardRect(last)); await Click(_formBoard.SeatRect(empty)); } else { OnBenchPressed(last); OnSquadSlot(empty); }
+            if (tray) await Drag(_formHand.CardRect(last), _formBoard.SeatRect(empty)); else { OnBenchPressed(last); OnSquadSlot(empty); }
             Note($"置く（手札の最後 → {FormationRules.SeatNames[empty]}）");
             // ---- 入れ替える: 駒のいる席のうち番号の若い 2 つ ----
             var two = SeatsOf(0).Keys.OrderBy(x => x).Take(2).ToList();
             if (two.Count == 2)
             {
-                if (tray) { await Click(_formBoard.SeatRect(two[0])); await Click(_formBoard.SeatRect(two[1])); } else { OnSquadSlot(two[0]); OnSquadSlot(two[1]); }
+                if (tray) await Drag(_formBoard.SeatRect(two[0]), _formBoard.SeatRect(two[1])); else { OnSquadSlot(two[0]); OnSquadSlot(two[1]); }
                 Note($"入れ替える（{FormationRules.SeatNames[two[0]]} ⇔ {FormationRules.SeatNames[two[1]]}）");
             }
             // ---- 呼ぶ: 候補の頭 ----
