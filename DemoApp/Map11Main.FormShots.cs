@@ -128,6 +128,7 @@ public partial class Map11Main
         {
             if (mode == "form-all") { await FormScenes(path); return; }
             if (mode == "form-ops") { await FormOps(); return; }
+            if (mode == "form-portraits") { await FormPortraitSheet(path); return; }
             if (mode == "form-swap") { await FormSwap(); return; }
             // 今の画面（か新しい札）を、開いたところで 1 枚。`form-old-mid` ／ `form-mid` は作戦中の中間拠点で開いたところ。
             FormCloseCovers();
@@ -144,6 +145,77 @@ public partial class Map11Main
             GD.PrintErr($"FORM_CAPTURE_FAILED mode={mode} {e}");
             GetTree().Quit(1);
         }
+    }
+
+    // =================================================================================
+    // 見比べの絵（第484期 追記 2）: 1 章で使う駒ぜんぶの 駒の札の立ち絵 と 呼ぶカード を 1 枚に並べる（`,form-portraits`）。
+    // 大きさは今の画面の札から測る（駒の札の立ち絵・呼ぶカードの幅と高さ）。顔の四角が切れていないか・要約のプラスが 2 段に入るかも数える。
+    // =================================================================================
+
+    private async Task FormPortraitSheet(string path)
+    {
+        async Task Frames(int n = 4) { for (int i = 0; i < n; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+        var fails = new List<string>();
+        await Frames(20);
+        FormCloseCovers();
+        if (!_reform) { _reform = true; ClearHold(); }
+        Refresh();
+        await ToSignal(GetTree().CreateTimer(1.0), SceneTreeTimer.SignalName.Timeout);
+        Vector2 cardArt = _formArt.CustomMinimumSize;
+        float callW = _formOffers.Count > 0 ? _formOffers.CardWide : 140;
+        float callH = Math.Max(120, _formOffers.Size.Y);
+        var units = Map11UnitLines.ChapterUnits().Select(u => u.Def).ToList();
+        const int cols = 7;
+        int rows = (units.Count + cols - 1) / cols;
+        float cellW = cardArt.X + callW + 30, cellH = Math.Max(cardArt.Y, callH) + 34;
+        var view = new SubViewport { Size = new Vector2I((int)(cols * cellW) + 10, (int)(rows * cellH) + 10), RenderTargetUpdateMode = SubViewport.UpdateMode.Always, TransparentBg = false, Disable3D = true };
+        AddChild(view);
+        view.AddChild(new ColorRect { Color = new Color(0.045f, 0.055f, 0.075f), Size = view.Size });
+        var arts = new List<(UnitDef Def, FormPortrait Card, FormPortrait Call)>();
+        var calls = new List<FormCallCards>();
+        for (int i = 0; i < units.Count; i++)
+        {
+            UnitDef d = units[i];
+            var at = new Vector2(10 + (i % cols) * cellW, 10 + (i / cols) * cellH);
+            Label name = UiKit.Text($"{d.Name}（{d.Id}）", 13, UiKit.Ink);
+            name.Position = at;
+            view.AddChild(name);
+            var card = new FormPortrait { Wide = 2.1f, Position = at + new Vector2(0, 22), Size = cardArt };
+            card.SetUnit(d);
+            view.AddChild(card);
+            // 呼ぶカードは、画面と同じ部品を 1 枚だけ入れて描く（立ち絵・名前・要約のプラス・値段）。
+            var call = new FormCallCards { Position = at + new Vector2(cardArt.X + 12, 22), Size = new Vector2(callW * 3 + 16, callH) };
+            view.AddChild(call);
+            call.Set(new List<FormCallCards.Card> { new(d, Map11FormHints.ShortName(d.Name), "金 —", true, "", Colors.White, Map11UnitLines.Plus(d)) });
+            call.Size = new Vector2(callW * 3 + 16, callH);
+            calls.Add(call);
+            arts.Add((d, card, call.Art(0)!));
+        }
+        await Frames(8);
+        await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+        int cutFaces = 0, dots = 0;
+        for (int i = 0; i < arts.Count; i++)
+        {
+            (UnitDef d, FormPortrait card, FormPortrait call) = arts[i];
+            string Check(FormPortrait p, string where)
+            {
+                if (!p.Framed) return $"{where}: 顔の位置を引けない絵";
+                Rect2 f = p.FaceBox;
+                // 顔の四角が絵そのものの上の端より上に出ている駒（ドルガ・ガルド: 元の絵が頭のすぐ上で終わっている）は 4 px まで許す。
+                bool cut = f.Position.Y < -4 || f.Position.X < -1 || f.End.X > p.Size.X + 1 || f.End.Y > p.Size.Y + 1;
+                return cut ? $"{where}: 顔の四角が切れている（{f.Position.X:F0},{f.Position.Y:F0} {f.Size.X:F0}x{f.Size.Y:F0} ／ 絵 {p.Size.X:F0}x{p.Size.Y:F0}）" : "";
+            }
+            string a = Check(card, "駒の札"), b = Check(call, "呼ぶカード");
+            var plusRows = calls[i].PlusRows(0);
+            bool fits = calls[i].PlusFits(0);
+            if (a.Length > 0 || b.Length > 0) { cutFaces++; fails.Add($"{d.Name}: {a} {b}"); }
+            if (!fits) { dots++; fails.Add($"{d.Name}: 呼ぶカードのプラスが 2 段に入らない「{string.Join("｜", plusRows)}」"); }
+            GD.Print($"FORM_PORTRAIT {d.Id} {d.Name} 背景を抜いた={(FormPortraitCut.CutIds.Contains(d.Id) ? "○" : "—")} 顔={(a.Length + b.Length == 0 ? "○" : "×")} プラス {plusRows.Count} 段{(fits ? "" : "（…）")}「{string.Join("｜", plusRows)}」 要約={(Map11UnitLines.Has(d) ? "ファイル" : "頭 20 字")}");
+        }
+        Error error = view.GetTexture().GetImage().SavePng(path);
+        foreach (string f in fails) GD.Print($"FORM_PORTRAIT_FAIL {f}");
+        GD.Print($"FORM_PORTRAITS_COMPLETE ok={error == Error.Ok && fails.Count == 0} {units.Count} 体・顔が切れた {cutFaces}・プラスに「…」 {dots}・呼ぶカードの幅 {callW:F0} 高さ {callH:F0}・背景を抜いた {FormPortraitCut.CutIds.Count} 体（{string.Join(" ", FormPortraitCut.CutIds.OrderBy(x => x))}） path={path}");
+        GetTree().Quit(error == Error.Ok && fails.Count == 0 ? 0 : 1);
     }
 
     // =================================================================================

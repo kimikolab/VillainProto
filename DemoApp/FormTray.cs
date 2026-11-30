@@ -502,15 +502,24 @@ public partial class FormCallCards : Control
     /// <summary>要約のプラスを、カードの幅で 2 段までに折ったもの（検査も読む）。</summary>
     internal List<string> PlusRows(int i)
     {
+        if (i < 0 || i >= _cards.Count) return new List<string>();
+        return Fold(_cards[i].Plus, CardW - 8);
+    }
+    /// <summary>今のカードの幅（検査が読む）。</summary>
+    internal float CardWide => CardW;
+    /// <summary>要約のプラスを、幅 <paramref name="room"/> で 2 段までに折る（入り切らなければ終わりが「…」）。</summary>
+    internal static List<string> Fold(string plus, float room)
+    {
         var rows = new List<string>();
-        if (i < 0 || i >= _cards.Count || _cards[i].Plus.Length == 0) return rows;
+        if (plus.Length == 0) return rows;
         Font font = SeatLinks.LabelFont;
-        float room = CardW - 8;
-        string rest = _cards[i].Plus;
+        string rest = plus;
         while (rest.Length > 0 && rows.Count < 2)
         {
             int n = rest.Length;
             while (n > 1 && font.GetStringSize(rest[..n], HorizontalAlignment.Left, -1, 11).X > room) n--;
+            // 次の段の頭に「、」「。」を置かない——この段の終わりにぶら下げる（字の右半分は空きなので枠に収まる）。
+            if (n < rest.Length && rest[n] is '、' or '。') n++;
             rows.Add(rest[..n]);
             rest = rest[n..];
         }
@@ -577,7 +586,12 @@ public partial class FormCallCards : Control
             // 要約のプラス 1 行（全角 24 字まで）。カードが狭いので 2 段に折る——字は 11px。
             var rows = PlusRows(i);
             for (int k = 0; k < rows.Count; k++)
-                _over.DrawString(font, new Vector2(r.Position.X + 4, r.End.Y - Foot + 33 + k * 14), rows[k], HorizontalAlignment.Center, r.Size.X - 8, 11, c.Can ? Color.FromHtml("#9cd0ff") : new Color(0.45f, 0.5f, 0.56f));
+            {
+                // 幅を渡すと、段の終わりにぶら下げた「、」「。」が切られる——自分で真ん中に寄せて、切らずに描く。
+                string body = rows[k].TrimEnd('、', '。');
+                float bw = font.GetStringSize(body, HorizontalAlignment.Left, -1, 11).X;
+                _over.DrawString(font, new Vector2(r.GetCenter().X - bw / 2, r.End.Y - Foot + 33 + k * 14), rows[k], HorizontalAlignment.Left, -1, 11, c.Can ? Color.FromHtml("#9cd0ff") : new Color(0.45f, 0.5f, 0.56f));
+            }
             _over.DrawString(font, new Vector2(r.Position.X, r.End.Y - 7), c.Price, HorizontalAlignment.Center, r.Size.X, 15, c.Can ? Color.FromHtml("#ffd874") : new Color(0.55f, 0.5f, 0.4f));
             if (c.Tag.Length > 0)
             {
@@ -587,6 +601,96 @@ public partial class FormCallCards : Control
                 _over.DrawString(font, t + new Vector2(-11, 5), c.Tag, HorizontalAlignment.Center, 22, 13, c.TagColor.Lightened(0.2f));
             }
         }
+    }
+}
+
+/// <summary>
+/// 背景つきの立ち姿の絵から、絵の縁につながっている背景だけを抜いた写しを作る（第484期 追記 2・絵のファイルには書き込まない・駒ごとに 1 度）。
+/// 背景の色は 4 隅から内挿する。縁からたどれない所（輪郭の内側の淡い肌・白い服）は抜かない。四隅が透けている絵はそのまま返す。
+/// </summary>
+public static class FormPortraitCut
+{
+    private static readonly Dictionary<string, Texture2D> Cache = new(StringComparer.Ordinal);
+    /// <summary>抜いた駒の id（検査と報告が読む）。</summary>
+    internal static readonly HashSet<string> CutIds = new(StringComparer.Ordinal);
+    private const int MaxW = 640;
+    private const float Hard = 0.10f, Soft = 0.20f;
+
+    public static Texture2D Of(string id, Texture2D src)
+    {
+        if (Cache.TryGetValue(id, out Texture2D? done)) return done;
+        Texture2D result = src;
+        try
+        {
+            Image img = src.GetImage();
+            if (img is not null && !img.IsEmpty())
+            {
+                if (img.IsCompressed()) img.Decompress();
+                img.Convert(Image.Format.Rgba8);
+                int w0 = img.GetWidth(), h0 = img.GetHeight();
+                Color[] corner = { img.GetPixel(2, 2), img.GetPixel(w0 - 3, 2), img.GetPixel(2, h0 - 3), img.GetPixel(w0 - 3, h0 - 3) };
+                if (corner.Min(c => c.A) >= 0.08f)
+                {
+                    if (w0 > MaxW) img.Resize(MaxW, h0 * MaxW / w0, Image.Interpolation.Lanczos);
+                    int w = img.GetWidth(), h = img.GetHeight();
+                    byte[] px = img.GetData();
+                    bool green = corner.All(c => c.G > 0.8f && Math.Max(c.R, c.B) < 0.15f);
+                    float Dist(int i)
+                    {
+                        float u = (i % w) / (float)(w - 1), v = (i / w) / (float)(h - 1);
+                        Color bg = corner[0].Lerp(corner[1], u).Lerp(corner[2].Lerp(corner[3], u), v);
+                        float r = px[i * 4] / 255f - bg.R, g = px[i * 4 + 1] / 255f - bg.G, b = px[i * 4 + 2] / 255f - bg.B;
+                        return MathF.Sqrt(r * r + g * g + b * b);
+                    }
+                    var gone = new bool[w * h];
+                    var stack = new Stack<int>();
+                    void Seed(int i) { if (!gone[i] && Dist(i) < Hard) { gone[i] = true; stack.Push(i); } }
+                    for (int x = 0; x < w; x++) { Seed(x); Seed((h - 1) * w + x); }
+                    for (int y = 0; y < h; y++) { Seed(y * w); Seed(y * w + w - 1); }
+                    while (stack.Count > 0)
+                    {
+                        int i = stack.Pop(), x = i % w, y = i / w;
+                        if (x > 0) Seed(i - 1);
+                        if (x < w - 1) Seed(i + 1);
+                        if (y > 0) Seed(i - w);
+                        if (y < h - 1) Seed(i + w);
+                    }
+                    // 縁: 抜いた所の隣（2 px まで）は、背景の色に近いほど薄くする。緑の絵は輪郭に混じった緑も除く。
+                    var near = new byte[w * h];   // 3 ＝ 抜いた所から 1 px 目・4 ＝ 2 px 目
+                    for (int pass = 1; pass <= 2; pass++)
+                        for (int i = 0; i < near.Length; i++)
+                        {
+                            if (gone[i] || near[i] != 0) continue;
+                            int x = i % w, y = i / w;
+                            bool N(int j) => gone[j] || (pass == 2 && near[j] == 3);
+                            if ((x > 0 && N(i - 1)) || (x < w - 1 && N(i + 1)) || (y > 0 && N(i - w)) || (y < h - 1 && N(i + w))) near[i] = (byte)(pass + 2);
+                        }
+                    for (int i = 0; i < near.Length; i++)
+                    {
+                        if (gone[i]) { px[i * 4 + 3] = 0; continue; }
+                        if (green)
+                        {
+                            // 緑の絵は、輪郭に混じった緑がどこにあっても除く（髪の間の緑は縁からたどれない）。
+                            float over = (px[i * 4 + 1] - Math.Max(px[i * 4], px[i * 4 + 2])) / 255f;
+                            if (over > 0.02f)
+                            {
+                                px[i * 4 + 3] = (byte)(px[i * 4 + 3] * (1f - Mathf.SmoothStep(0.02f, 0.18f, over)));
+                                px[i * 4 + 1] = Math.Max(px[i * 4], px[i * 4 + 2]);
+                            }
+                        }
+                        if (near[i] == 0) continue;
+                        float a = Mathf.SmoothStep(Hard * 0.75f, Soft, Dist(i));
+                        if (near[i] == 4) a = Math.Max(a, 0.6f);
+                        px[i * 4 + 3] = (byte)(px[i * 4 + 3] * a);
+                    }
+                    result = ImageTexture.CreateFromImage(Image.CreateFromData(w, h, false, Image.Format.Rgba8, px));
+                    CutIds.Add(id);
+                }
+            }
+        }
+        catch (Exception) { result = src; }
+        Cache[id] = result;
+        return result;
     }
 }
 
@@ -605,8 +709,8 @@ public partial class FormPortrait : Control
     public FormPortrait() { MouseFilter = MouseFilterEnum.Ignore; ClipContents = true; }
 
     internal bool HasArt => _tex is not null;
-    /// <summary>立ち姿の絵の下に敷く台紙（絵の背景の灰色に合わせた色）。</summary>
-    private static readonly Color Backing = Color.FromHtml("#d6d5d8");
+    /// <summary>立ち姿の絵の下に敷く台紙（札の地より少しだけ明るい紺・第484期 追記 2——前は絵の背景に合わせた明るい灰色）。</summary>
+    internal static readonly Color Backing = Color.FromHtml("#1b2436");
 
     internal void SetUnit(UnitDef? def)
     {
@@ -617,9 +721,9 @@ public partial class FormPortrait : Control
         {
             try
             {
-                // 立ち姿の絵は背景つき（灰色）と透けた背景が混ざっている。色の差で抜くと、肌の淡い駒（ネル・ヴェル）の顔まで抜けるので抜かない——
-                // 絵の背景と同じ淡い灰色の台紙を敷いて、どの駒も同じ見え方にする。
-                if (UiKit.HasCustomPortrait(def.Id)) { _tex = UiKit.Portrait(null!, def.Id); _framed = true; }
+                // 立ち姿の絵は背景つき（灰色・緑）と透けた背景が混ざっている。色の差だけで抜くと、肌の淡い駒（ネル・ヴェル）の顔まで抜けるので、
+                // 絵の縁からつながっている背景だけを抜く（`FormPortraitCut`）。その下に紺の台紙を敷いて、どの駒も同じ見え方にする。
+                if (UiKit.HasCustomPortrait(def.Id)) { _tex = FormPortraitCut.Of(def.Id, UiKit.Portrait(null!, def.Id)); _framed = true; }
                 else if (UiKit.HasCustomBattlePortrait(def.Id)) { _tex = UiKit.BattlePortrait(null!, def.Id); Material = UiKit.PortraitCanvasMaterial(def.Id); }
             }
             catch (Exception) { _tex = null; }
