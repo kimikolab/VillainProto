@@ -1,0 +1,139 @@
+{
+  "format": 1,
+  "kind": "end",
+  "chapterSeed": 212885,
+  "stage": "1-1",
+  "stageIndex": 0,
+  "attempt": 0,
+  "stageSeed": 941044,
+  "rule": "V476",
+  "ruleName": "第476期（持ち越し・敵の倍率・☆の強化・勇者の回復なし・投資は 1-2 から・盤と金の札・加入の表は 35 体・始めの 6 枚はガン入り・1-1 は道を選ぶ理由つき）",
+  "scale": "×0.6（勇者の回復なし）",
+  "written": "2026-11-15T14:19:40",
+  "entry": true,
+  "pack": {
+    "gold": 30,
+    "squadCap": 2,
+    "relicHand": [],
+    "bench": [],
+    "squads": [
+      [
+        {
+          "id": "mudo",
+          "name": "泥人形ムド",
+          "star": 1,
+          "pips": 0,
+          "slot": 0
+        },
+        {
+          "id": "dolga",
+          "name": "のろまの巨兵ドルガ",
+          "star": 1,
+          "pips": 0,
+          "slot": 1
+        },
+        {
+          "id": "gan",
+          "name": "鬨の号令ガン",
+          "star": 1,
+          "pips": 0,
+          "slot": 2
+        },
+        {
+          "id": "rica",
+          "name": "墓守リィカ",
+          "star": 1,
+          "pips": 0,
+          "slot": 3
+        },
+        {
+          "id": "lili",
+          "name": "施しのリリ",
+          "star": 1,
+          "pips": 0,
+          "slot": 4
+        }
+      ],
+      [
+        {
+          "id": "mug",
+          "name": "胞子体ムグ",
+          "star": 1,
+          "pips": 0,
+          "slot": 1
+        }
+      ],
+      [],
+      []
+    ],
+    "stars": {
+      "dolga": [
+        1,
+        0
+      ],
+      "gan": [
+        1,
+        0
+      ],
+      "lili": [
+        1,
+        0
+      ],
+      "mudo": [
+        1,
+        0
+      ],
+      "mug": [
+        1,
+        0
+      ],
+      "rica": [
+        1,
+        0
+      ]
+    }
+  },
+  "goldNow": 30,
+  "result": "制圧（作戦ターン 3）",
+  "retries": 0,
+  "battles": [
+    {
+      "no": 1,
+      "turn": 1,
+      "squad": "第1隊",
+      "road": "北の道",
+      "foe": "1. 物見の兵",
+      "won": true,
+      "intercept": false,
+      "alive": 5,
+      "hp": 100,
+      "notes": []
+    },
+    {
+      "no": 2,
+      "turn": 2,
+      "squad": "第1隊",
+      "road": "北の道",
+      "foe": "2. 峠の関",
+      "won": true,
+      "intercept": false,
+      "alive": 4,
+      "hp": 100,
+      "notes": []
+    },
+    {
+      "no": 3,
+      "turn": 3,
+      "squad": "第1隊",
+      "road": "南の道",
+      "foe": "3. 本陣の守り",
+      "won": true,
+      "intercept": false,
+      "alive": 4,
+      "hp": 100,
+      "notes": []
+    }
+  ],
+  "notes": [],
+  "estimated": []
+}
