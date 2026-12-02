@@ -3,6 +3,19 @@ using System;
 
 public partial class BattlefieldView3D
 {
+    private void ShowWhiteThunder(Vector3 start, BattlePawn3D target, double speed)
+    {
+        Color ice = new("a3d5ff");
+        Vector3 end = target.FxPoint;
+        Vector3 fork = start.Lerp(end, 0.53f);
+        ThunderFx.Arc(_fxRoot, start, fork, 0.085f, 0.34 / speed, color: ice);
+        ThunderFx.Arc(_fxRoot, fork, end, 0.072f, 0.34 / speed, color: ice);
+        ThunderFx.Arc(_fxRoot, fork, end + _camera.GlobalBasis.X * 0.7f + Vector3.Up * 0.8f,
+            0.032f, 0.26 / speed, color: ice);
+        ThunderFx.Burst(_fxRoot, end, 0.62f, 0.23 / speed);
+        MakeGroundRing(target.Home, ice, 0.82f, 0.37 / speed);
+    }
+
     internal int ThunderPlays, DischargePlays, ShockStagePlays, ShockLeakPlays, ShockInversePlays;
 
     public void LaunchThunderStake(BattlePawn3D? actor, BattlePawn3D? target, double speed)

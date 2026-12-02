@@ -641,6 +641,7 @@ public partial class BattlefieldView3D : Control
         Color color = friendly ? UiKit.Violet : reaction ? UiKit.Gold : from.Team == BattleContext.PlayerTeam ? UiKit.Player : UiKit.Enemy;
         List<BattlePawn3D> hits = impacted.Distinct().ToList();
         if (hits.Count == 0) hits.Add(to);
+        bool whiteThunder = from.UnitId == EnemyCatalog.BossRegular.Id && pattern == AttackPattern.All;
         if (thrustCharge is int attackStacks) from.SetThrustCharge(attackStacks);
 
         // Advances は表示専用。踏み込む駒だけが標的の手前まで移動し、
@@ -650,7 +651,7 @@ public partial class BattlefieldView3D : Control
         if (from.UnitId=="rica")
         { if(!await from.PounceRicaTo(to.RestPosition,advance||reaction,link=>RicaLinksPlayed.Add(link)))return; }
         else if(from.UnitId=="vio") { if(!await from.PoisonPounce(to.RestPosition))return; }
-        else if (advance && from.UnitId is not ("sero" or "shiga")) await from.AdvanceToAttack(to.RestPosition);
+        else if (advance && !whiteThunder && from.UnitId is not ("sero" or "shiga")) await from.AdvanceToAttack(to.RestPosition);
         if (attackGeneration != _specialGeneration || !IsInstanceValid(from) || !IsInstanceValid(to))
         { if(IsInstanceValid(from))from.EndRicaApproach(); return; }
         if (holdPosition) from.HoldComboPosition();
@@ -687,13 +688,15 @@ public partial class BattlefieldView3D : Control
         }
         if (from.UnitId == "rica" && !await PlayRicaClipToContact(from, advance || reaction, attackGeneration, holdPosition)) return;
         bool charged = !reaction && from.IsCharging;
+        if (whiteThunder) from.ShowMovementPortrait("boss_regular_white_thunder", 0.65);
         bool hushSlap = from.UnitId == "husher" && from.HushShattered;
         if (!reaction) from.ReleaseCharge();
         from.AnimateBowAttack();
         bool stagedThrust = thrustCharge is not null && pattern == AttackPattern.Pierce && shieldImpact is null;
         if (!stagedThrust)
         {
-            if (from.UnitId == "rica") _attackAudio.PlayRicaHit(from.GraveStage);
+            if (whiteThunder) _attackAudio.PlayShockMark(ShockMarkSound.ThunderHeavy, speed: from.AnimationSpeed);
+            else if (from.UnitId == "rica") _attackAudio.PlayRicaHit(from.GraveStage);
             else if (thrustCharge is int soundCharge) _attackAudio.PlayThrust(from.UnitId, from.Team, soundCharge);
             else if (!hushSlap && from.UnitId != "tou" && !(from.UnitId == "shiga" && (from.HasShockAura || from.InterruptWhip))
                 && (movementCue?.Kind != BattleEventKind.Blast || shieldImpact is not null))
@@ -753,6 +756,11 @@ public partial class BattlefieldView3D : Control
             case AttackPattern.All:
                 foreach (BattlePawn3D hit in hits)
                 {
+                    if (whiteThunder)
+                    {
+                        ShowWhiteThunder(hit.FxPoint + Vector3.Up * 5.8f, hit, from.AnimationSpeed);
+                        continue;
+                    }
                     MakeBeam(hit.FxPoint + Vector3.Up * 5.8f, hit.FxPoint, color, 0.17f, 0.50);
                     MakeGroundRing(hit.Home, color, 0.74f, 0.55);
                 }

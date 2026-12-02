@@ -28,7 +28,9 @@ public partial class BattlefieldView3D
         {
             Vector3 start = pattern == AttackPattern.All || attacker is null
                 ? hit.FxPoint + Vector3.Up * 4 : attacker.FxPoint;
-            ShieldBlade(start, start.Lerp(hit.FxPoint, 0.62f), hit.FxPoint, travel);
+            if (attacker?.UnitId == EnemyCatalog.BossRegular.Id && pattern == AttackPattern.All)
+                ShowWhiteThunder(start, hit, speed);
+            else ShieldBlade(start, start.Lerp(hit.FxPoint, 0.62f), hit.FxPoint, travel);
         }
         foreach (var share in shares)
         {
@@ -36,7 +38,9 @@ public partial class BattlefieldView3D
             Vector3 start = pattern == AttackPattern.All || attacker is null
                 ? share.Covered.FxPoint + Vector3.Up * 4 : attacker.FxPoint;
             Vector3 bend = start.Lerp(share.Covered.FxPoint, 0.72f);
-            ShieldBlade(start, bend, destination, travel);
+            if (attacker?.UnitId == EnemyCatalog.BossRegular.Id && pattern == AttackPattern.All)
+                ShowWhiteThunder(start, share.Shield, speed);
+            else ShieldBlade(start, bend, destination, travel);
         }
         await ToSignal(GetTree().CreateTimer(travel), SceneTreeTimer.SignalName.Timeout);
         if (generation != _shieldCowedGeneration) return;

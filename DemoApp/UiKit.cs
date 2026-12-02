@@ -372,7 +372,8 @@ public static class UiKit
         "archer_g" => 0.0163f,
         "knight" => 0.0117f,
         "hero" => 0.0137f,
-        "boss_regular" => 100f / 1536f, // 雷の勇者。1536px の下端から靴底まで100px。
+        "boss_regular" => 89f / 1374f,
+        "boss_regular_white_thunder" => 21f / 1374f,
         "droughter" => 0.0052f,
         "archer" => 0.0085f,
         "warden" => 0.0241f,
